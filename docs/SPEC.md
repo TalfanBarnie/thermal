@@ -967,6 +967,15 @@ Steps, in order:
    for 25 minutes (alongside "maximum number of connections exceeded"
    while the onsets backfill ran at concurrency 6), and the run was
    cancelled. Re-run it later with `process-one` (dry run).
+   Re-run 2026-11-23 (process-one, dry run, the RSS model): 2024-11-21T01:00
+   max_z 589, max 3.448 (saturated, n_sat 2), VRP 21.9 GW, 29 pixels above
+   threshold; fetch and crop took 32 s.
+   **Data Store load.** On 2026-11-17 from about 21:00 UTC the Data Store
+   answered most downloads with 504 Gateway Time-out and "maximum number of
+   connections exceeded" while the onsets fetch ran at concurrency 6; only 2
+   timestamps completed in two hours and the chain was cancelled at 1,088
+   done, 127 failed. It was restarted on 2026-11-23 at concurrency 1 (about
+   2 to 3 timestamps a minute), which is the rate to use for RSS fetches.
 5. Process the onsets (`mode process`, `only_stored true`, job_id
    `rss-eruptions-onsets-process`) and compare the RSS time series with the
    0° one at matching times: onset times, peak z, saturation counts.
