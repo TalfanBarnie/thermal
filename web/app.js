@@ -5,6 +5,22 @@
   const CFG = window.THERMAL_CONFIG;
   const $ = (id) => document.getElementById(id);
   const PLATFORM_NAME = { MSG1: "Meteosat-8", MSG2: "Meteosat-9", MSG3: "Meteosat-10", MSG4: "Meteosat-11", MTI1: "MTG-I1" };
+  // Friendly names for the sources in index.json (the key is shown for any other source).
+  const SOURCE_LABEL = {
+    "msg-0deg": "Meteosat 0° (15 min)", "msg-rss": "Meteosat rapid scan (5 min)", "mtg-0deg": "MTG 0° (10 min)",
+  };
+  // How each source's cutouts were made, for the footer.
+  const SOURCE_ROUTE = {
+    "msg-0deg": "cut out by the EUMETSAT Data Tailor",
+    "msg-rss": "cropped from the native level 1.5 files with satpy (the Data Tailor misplaces rapid scan images)",
+    "mtg-0deg": "cut out by the EUMETSAT Data Tailor",
+  };
+  // Date presets named after the satellite that served each era; they differ by source.
+  const ERAS = {
+    "msg-0deg": [["2023-01..2026-12", "2023 onwards (Meteosat-10)"], ["2021-01..2022-12", "2021 to 2022 (Meteosat-11)"]],
+  };
+  // Cloud fraction is only shown when the cloud mask covers at least this share of the region.
+  const MIN_CLOUD_COVERAGE = 0.5;
   const STAT_LABEL = {
     sum_pos: "Summed positive residual", max: "Maximum residual", max_z: "Maximum z-score",
     n_above: "Pixels above z = 4", vrp_w: "Radiative power (W)", mean: "Mean residual",
@@ -27,6 +43,16 @@
     if (stat === "n_above") return String(v);
     return Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3);
   };
+  // Cloud fraction of the pixels the cloud mask covers, or null when it covers too few
+  // (the MSG cloud mask stops short of Reykjanes as seen from the rapid scan position).
+  const cloudFrac = (r) => {
+    if (!r || !r.n_valid) return null;
+    const known = r.n_valid - (r.n_cloud_unknown || 0);
+    if (known < MIN_CLOUD_COVERAGE * r.n_valid || known <= 0) return null;
+    return (r.n_cloud || 0) / known;
+  };
+  const fmtCloud = (r) => { const f = cloudFrac(r); return f == null ? (r && r.n_valid ? "unknown" : "–") : Math.round(100 * f) + "%"; };
+  const sourceLabel = (s) => SOURCE_LABEL[s] || s;
   const stamp = (iso) => iso.replace(/[-:]/g, "").replace("Z", "");
   const productUrl = (row, name) => {
     const d = row.time.slice(0, 10).split("-");
@@ -60,14 +86,33 @@
     if (!r.ok) throw new Error("index.json " + r.status);
     state.index = await r.json();
     const sources = Object.keys(state.index.sources);
-    fill($("source"), sources.map((s) => [s, s]), state.source || sources[0]);
+    fill($("source"), sources.map((s) => [s, sourceLabel(s)]), state.source || sources[0]);
+    for (const o of $("source").options) o.title = state.index.sources[o.value].description || "";
     state.source = $("source").value;
     fillRegions();
+    fillRanges();
+    showSourceNote();
   }
   function fillRegions() {
     const regions = Object.keys(state.index.sources[state.source].regions);
     fill($("region"), regions.map((r) => [r, r]), state.region || regions[0]);
     state.region = $("region").value;
+  }
+  // Range options: the fixed ones in the page plus the selected source's satellite eras.
+  function fillRanges() {
+    const sel = $("range");
+    for (const o of [...sel.options]) if (o.dataset.era) o.remove();
+    const all = [...sel.options].find((o) => o.value === "all");
+    for (const [v, label] of ERAS[state.source] || []) {
+      const o = document.createElement("option"); o.value = v; o.textContent = label; o.dataset.era = "1";
+      sel.insertBefore(o, all);
+    }
+    if (![...sel.options].some((o) => o.value === state.range)) state.range = "all";
+    sel.value = state.range;
+  }
+  function showSourceNote() {
+    const route = SOURCE_ROUTE[state.source];
+    $("source-route").textContent = route ? `${sourceLabel(state.source)} images are ${route}.` : "";
   }
   function fill(sel, pairs, value) {
     sel.replaceChildren();
@@ -168,7 +213,9 @@
     let prevT = 0;
     const xs = rows.map((r) => { if (r) { prevT = Date.parse(r.time) / 1000; return prevT; } return prevT + 1; });
     const ys = rows.map((r) => (r && r[state.stat] != null ? r[state.stat] : null));
-    const cloud = rows.map((r) => (r && r.n_valid ? (r.n_cloud || 0) / r.n_valid : null));
+    const cloud = rows.map((r) => cloudFrac(r));
+    const anyCloud = real.some((r) => cloudFrac(r) != null);
+    $("cloud-note").hidden = anyCloud || real.length === 0;
     const sat = rows.map((r, i) => (r && r.n_sat > 0 ? ys[i] : null));
     const nights = nightBands(real), erupt = eruptionBands();
     $("chart-title").textContent = STAT_LABEL[state.stat];
@@ -214,7 +261,7 @@
     const head = document.createElement("div"); head.className = "l"; head.textContent = fmtTime(u.data[0][i]); tip.append(head);
     add(fmtNum(r[state.stat], state.stat), STAT_LABEL[state.stat], true);
     add(fmtNum(r.max_z, "max_z"), "max z");
-    add(r.n_valid ? Math.round(100 * (r.n_cloud || 0) / r.n_valid) + "%" : "–", "cloud");
+    add(fmtCloud(r), "cloud");
     if (r.n_sat) add(String(r.n_sat), "saturated px");
     add(r.sza_mean != null ? r.sza_mean.toFixed(0) + "°" : "–", "solar zenith");
     if (r.platform) add(PLATFORM_NAME[r.platform] || r.platform, "satellite");
@@ -228,7 +275,7 @@
     for (const r of rows.slice().reverse()) {
       const tr = document.createElement("tr");
       const cells = [r.time.replace("T", " ").replace("Z", ""), fmtNum(r.sum_pos), fmtNum(r.max), fmtNum(r.max_z), String(r.n_above),
-                     fmtNum(r.vrp_w, "vrp_w"), r.n_valid ? Math.round(100 * (r.n_cloud || 0) / r.n_valid) + "%" : "–", String(r.n_sat || 0), r.sza_mean != null ? r.sza_mean.toFixed(0) : "–"];
+                     fmtNum(r.vrp_w, "vrp_w"), fmtCloud(r), String(r.n_sat || 0), r.sza_mean != null ? r.sza_mean.toFixed(0) : "–"];
       for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.append(td); }
       tr.addEventListener("click", () => select(r.time));
       body.append(tr);
@@ -244,7 +291,7 @@
     $("images").hidden = false;
     $("img-title").textContent = `Images for ${time.replace("T", " ").replace("Z", " UTC")} (${r.platform || r.sat})`;
     $("img-stats").textContent = `${STAT_LABEL[state.stat]}: ${fmtNum(r[state.stat], state.stat)} · max z ${fmtNum(r.max_z, "max_z")} · ` +
-      `cloud ${r.n_valid ? Math.round(100 * (r.n_cloud || 0) / r.n_valid) : "–"}% · saturated ${r.n_sat || 0} px · model ${r.model || "?"}`;
+      `cloud ${fmtCloud(r)} · saturated ${r.n_sat || 0} px · model ${r.model || "?"}`;
     const grid = $("img-grid"); grid.replaceChildren();
     for (const [name, label] of IMAGES) {
       if (name === "vis06" && r.sza_mean != null && r.sza_mean > 95) continue;
@@ -260,7 +307,9 @@
   // ---------- wiring ----------
   async function refresh() { await loadRows(); buildCharts(); writeHash(); }
   function wire() {
-    $("source").addEventListener("change", async () => { state.source = $("source").value; fillRegions(); await refresh(); });
+    $("source").addEventListener("change", async () => {
+      state.source = $("source").value; fillRegions(); fillRanges(); showSourceNote(); await refresh();
+    });
     $("region").addEventListener("change", async () => { state.region = $("region").value; await refresh(); });
     $("stat").addEventListener("change", () => { state.stat = $("stat").value; buildCharts(); writeHash(); });
     $("range").addEventListener("change", async () => { state.range = $("range").value; await refresh(); });

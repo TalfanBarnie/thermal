@@ -22,8 +22,6 @@
       <option value="30">Last 30 days</option>
       <option value="90">Last 90 days</option>
       <option value="365">Last year</option>
-      <option value="2023-01..2026-12">2023 onwards (Meteosat-10)</option>
-      <option value="2021-01..2022-12">2021 to 2022 (Meteosat-11)</option>
       <option value="all" selected>All</option>
     </select>
   </label>
@@ -53,6 +51,7 @@
   </div>
   <div id="chart" class="chart"></div>
   <h3 class="small">Cloud fraction in region</h3>
+  <p id="cloud-note" class="muted tiny" hidden>No cloud information for this source and region: the EUMETSAT cloud mask is not produced this far from the satellite's view centre.</p>
   <div id="cloud" class="chart chart-small"></div>
   <div id="tip" class="tip" hidden></div>
 </section>
@@ -79,7 +78,7 @@
   </details>
 </section>
 
-<footer class="muted tiny">Source: EUMETSAT Data Store via the Data Tailor; background model and products from the <a href="https://github.com/TalfanBarnie/thermal">thermal</a> repository.</footer>
+<footer class="muted tiny">Source: Meteosat SEVIRI level 1.5 imagery and cloud masks from the EUMETSAT Data Store. <span id="source-route"></span> Background model and products from the <a href="https://github.com/TalfanBarnie/thermal">thermal</a> repository.</footer>
 
 <script src="vendor/uPlot.iife.min.js"></script>
 <script src="config.js"></script>
