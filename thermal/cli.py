@@ -369,6 +369,7 @@ def cmd_backfill(args) -> int:
         mode=args.mode,
         force=args.force,
         only_stored=args.only_stored,
+        retry_matching=args.retry_matching or None,
     )
     print(json.dumps(summary, indent=1))
     if args.summary_json:
@@ -481,6 +482,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--only-stored",
         action="store_true",
         help="skip timestamps whose cutout is not in the bucket yet (no Data Tailor)",
+    )
+    b.add_argument(
+        "--retry-matching",
+        help="give failures whose error contains this text their attempts back first",
     )
     b.set_defaults(func=cmd_backfill)
 

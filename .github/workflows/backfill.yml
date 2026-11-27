@@ -45,6 +45,9 @@ on:
         description: skip timestamps whose cutout is not in the bucket yet (no Data Tailor use)
         type: boolean
         default: false
+      retry_matching:
+        description: give failures whose error contains this text their attempts back (first run only)
+        default: ""
 permissions:
   contents: read
   actions: write
@@ -81,17 +84,20 @@ jobs:
         run: pip install -e ".[native]"
       - name: backfill
         id: backfill
+        env:
+          RETRY: ${{ inputs.retry_matching }}
         run: |
           EXTRA="--mode ${{ inputs.mode || 'fetch' }} ${{ inputs.force && '--force' || '' }} ${{ inputs.only_stored && '--only-stored' || '' }}"
+          if [ -n "$RETRY" ]; then EXTRA="$EXTRA --retry-matching"; fi
           if [ -n "${{ inputs.list }}" ]; then
             thermal backfill --sat "${{ inputs.sat }}" --job-id "${{ inputs.job_id }}" \
               --list "${{ inputs.list }}" --max-minutes "${{ inputs.max_minutes }}" \
-              --concurrency "${{ inputs.concurrency }}" --summary-json "$RUNNER_TEMP/summary.json" $EXTRA
+              --concurrency "${{ inputs.concurrency }}" --summary-json "$RUNNER_TEMP/summary.json" $EXTRA ${RETRY:+"$RETRY"}
           else
             thermal backfill --sat "${{ inputs.sat }}" --job-id "${{ inputs.job_id }}" \
               --start "${{ inputs.start }}" --end "${{ inputs.end }}" \
               --step-minutes "${{ inputs.step_minutes }}" --max-minutes "${{ inputs.max_minutes }}" \
-              --concurrency "${{ inputs.concurrency }}" --summary-json "$RUNNER_TEMP/summary.json" $EXTRA
+              --concurrency "${{ inputs.concurrency }}" --summary-json "$RUNNER_TEMP/summary.json" $EXTRA ${RETRY:+"$RETRY"}
           fi
           echo "remaining=$(python -c "import json;print(json.load(open('$RUNNER_TEMP/summary.json'))['remaining'])")" >> "$GITHUB_OUTPUT"
       - name: re-dispatch while work remains

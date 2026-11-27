@@ -59,6 +59,17 @@ class BackfillState:
             entry["at"] = datetime.now(UTC).isoformat()
         log.warning("%s failed (attempt %d): %s", ts, entry["attempts"], error[:300])
 
+    def reset_failed(self, match: str) -> int:
+        """Forget the failures whose error contains `match`, so they are tried afresh
+        (e.g. after a transient Data Store error used up their attempts)."""
+        with self._lock:
+            keys = [k for k, v in self.data["failed"].items() if match in str(v.get("error", ""))]
+            for k in keys:
+                del self.data["failed"][k]
+        if keys:
+            log.info("reset %d failures matching %r for another try", len(keys), match)
+        return len(keys)
+
     def save(self) -> None:
         with self._lock:
             self.storage.private.put_json(self.key, self.data)
@@ -95,6 +106,7 @@ def run_backfill(
     only_stored: bool = False,
     flush_every: int = 100,
     flush_seconds: float = 300.0,
+    retry_matching: str | None = None,
 ) -> dict[str, Any]:
     """Run every timestamp not yet done, within a wall-clock budget. Returns a summary.
 
@@ -107,10 +119,14 @@ def run_backfill(
     In process mode the time series rows go into a ShardBuffer that is flushed every
     `flush_every` timestamps or `flush_seconds`, whichever comes first, and at the end;
     a timestamp is only marked done once its rows have been written.
+
+    With `retry_matching`, failures whose error message contains that text get their
+    attempts back before the run starts.
     """
     if mode not in ("fetch", "process"):
         raise ValueError(f"unknown mode {mode}")
     state = BackfillState(storage, job_id)
+    reset = state.reset_failed(retry_matching) if retry_matching else 0
     model_cache = None
     sink: timeseries.ShardBuffer | None = None
     if mode == "process":
@@ -292,6 +308,7 @@ def run_backfill(
         "processed_this_run": processed,
         "stopped_for_time": stopped_for_time,
         "skipped_unstored": skipped_unstored,
+        "reset_failures": reset,
         "remaining": len(
             [
                 t

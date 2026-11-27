@@ -160,3 +160,41 @@ def test_backfill_process_mode_marks_done_after_flush(monkeypatch):
         flush_every=100,
     )
     assert s2["done"] == 0 and s2["remaining"] == 5
+
+
+def test_backfill_retry_matching_resets_only_matching_failures(monkeypatch):
+    from tests.test_backfill import FakeStorage
+
+    storage = FakeStorage()
+    sat = {"key": "msg-rss", "cadence_minutes": 5, "monitoring_regions": []}
+    ts = [datetime(2024, 11, 21, 0, 5 * i, tzinfo=UTC) for i in range(3)]
+    ids = [t.strftime("%Y%m%dT%H%M%S") for t in ts]
+    state = backfill.BackfillState(storage, "j")
+    state.data["failed"] = {
+        ids[0]: {"attempts": 3, "error": "CollectionError: Could not get search options"},
+        ids[1]: {"attempts": 3, "error": "RuntimeError: no product found"},
+    }
+    state.data["done"] = {ids[2]: {"ok": True}}
+    state.save()
+    calls = []
+    monkeypatch.setattr(backfill.pipeline, "already_stored", lambda *a, **k: False)
+    monkeypatch.setattr(
+        backfill.pipeline,
+        "fetch_timestamp",
+        lambda c, s_, sat_, t, out, **k: (
+            calls.append(t),
+            {"ok": True, "products": {"l15": {"product": {"satellite": "MSG4"}}}},
+        )[1],
+    )
+    s = backfill.run_backfill(
+        None,
+        storage,
+        sat,
+        ts,
+        "j",
+        max_minutes=5,
+        concurrency=1,
+        retry_matching="search options",
+    )
+    assert calls == [ts[0]] and s["reset_failures"] == 1
+    assert s["done"] == 2 and s["failed"] == 1 and s["remaining"] == 0
