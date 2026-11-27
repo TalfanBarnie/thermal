@@ -976,9 +976,17 @@ Steps, in order:
    timestamps completed in two hours and the chain was cancelled at 1,088
    done, 127 failed. It was restarted on 2026-11-23 at concurrency 1 (about
    2 to 3 timestamps a minute), which is the rate to use for RSS fetches.
+   Onsets fetch finished 2026-11-26: 6,346 of 6,912 stored; the 566 missing
+   are almost all Sundhnúkur 9 (15 to 17 July 2025: no RSS products, checked
+   again on 2026-11-27 for the 9 that had failed on a transient search error).
 5. Process the onsets (`mode process`, `only_stored true`, job_id
    `rss-eruptions-onsets-process`) and compare the RSS time series with the
    0° one at matching times: onset times, peak z, saturation counts.
+   Run at **concurrency 1**: at concurrency 4 the process crashed with a
+   segmentation fault within minutes, with no satpy work involved; the likely
+   cause is concurrent netCDF/HDF5 reads with two HDF5 builds loaded (the RSS
+   workflow installs satpy). About 10 timestamps a minute on one worker.
+   Started 2026-11-27 (job `rss-eruptions-onsets-process`).
 6. Fetch and process the rest of the windows (`msg-rss_eruptions_rest.csv`,
    44,928 timestamps), then the other three satellites' training sets
    (`msg-rss_msg1/2/3_train.csv`) when the older eruptions are wanted.
