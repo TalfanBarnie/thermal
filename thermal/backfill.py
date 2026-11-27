@@ -145,6 +145,7 @@ def run_backfill(
         and state.attempts(t.strftime("%Y%m%dT%H%M%S")) < max_attempts
     ]
     skipped_unstored = 0
+    have: set[str] = set()
     if only_stored:
         have = set(storage.private.list_keys(f"raw/{sat['key']}/"))
         kept = [t for t in todo if raw_key(sat["key"], t, "l15") in have]
@@ -309,12 +310,15 @@ def run_backfill(
         "stopped_for_time": stopped_for_time,
         "skipped_unstored": skipped_unstored,
         "reset_failures": reset,
+        # With only_stored, timestamps without a stored cutout are not work this job can
+        # do, so they do not count (otherwise a chained run would re-dispatch forever).
         "remaining": len(
             [
                 t
                 for t in timestamps
                 if not state.is_done(t.strftime("%Y%m%dT%H%M%S"))
                 and state.attempts(t.strftime("%Y%m%dT%H%M%S")) < max_attempts
+                and (not only_stored or raw_key(sat["key"], t, "l15") in have)
             ]
         ),
         **state.summary(),

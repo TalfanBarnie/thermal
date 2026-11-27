@@ -106,6 +106,8 @@ def test_backfill_only_stored(monkeypatch):
         None, storage, sat, ts, "p", max_minutes=5, concurrency=1, mode="process", only_stored=True
     )
     assert calls == [ts[1]] and s["skipped_unstored"] == 2 and s["done"] == 1
+    # unstored timestamps are not work for this job: nothing remains, so a chain stops
+    assert s["remaining"] == 0
 
 
 def test_backfill_process_mode_marks_done_after_flush(monkeypatch):
