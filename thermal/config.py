@@ -33,6 +33,11 @@ def satellite(key: str) -> dict[str, Any]:
     return cfg
 
 
+def satellites() -> dict[str, dict[str, Any]]:
+    """Every configured source, keyed by source key."""
+    return {key: satellite(key) for key in load_yaml("satellites")}
+
+
 def iceland_box() -> dict[str, float]:
     return dict(load_yaml("regions")["iceland_box"])
 

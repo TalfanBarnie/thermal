@@ -120,3 +120,30 @@ def test_shard_buffer_reads_each_month_once_and_writes_on_flush():
     march = timeseries.read_shard(storage, "timeseries/msg-rss/reykjanes/2024-03.jsonl")
     assert [r["time"][:10] for r in march] == [f"2024-03-0{d}" for d in range(1, 6)]
     assert buf.flush() == []  # nothing new to write
+
+
+def test_build_index_keeps_every_source_with_data():
+    """Rebuilding the index after an RSS run must not drop the 0 deg series."""
+    from tests.test_backfill import FakeStorage
+
+    storage = FakeStorage()
+    keys = {
+        "timeseries/msg-0deg/reykjanes/2024-11.jsonl",
+        "timeseries/msg-rss/reykjanes/2024-11.jsonl",
+    }
+    storage.public.list_keys = lambda prefix, max_keys=None: sorted(
+        k for k in keys if k.startswith(prefix)
+    )
+    sats = {
+        "msg-0deg": {"monitoring_regions": ["reykjanes"]},
+        "msg-rss": {"monitoring_regions": ["reykjanes"]},
+        "mtg-0deg": {"monitoring_regions": ["reykjanes"]},
+    }
+    index = timeseries.build_index(storage, sats, keep={"msg-rss"})
+    assert set(index["sources"]) == {"msg-0deg", "msg-rss"}  # no empty mtg-0deg
+    assert storage.public.get_json("index.json")["sources"]["msg-0deg"]["regions"] == {
+        "reykjanes": {"months": ["2024-11"]}
+    }
+    # a source the run worked on is listed even before it has shards
+    keys.clear()
+    assert set(timeseries.build_index(storage, sats, keep={"msg-rss"})["sources"]) == {"msg-rss"}

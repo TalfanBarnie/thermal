@@ -161,8 +161,21 @@ class ShardBuffer:
         return written
 
 
-def build_index(storage: Storage, sources: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """index.json: per source, the regions and the monthly shards that exist."""
+def build_index(
+    storage: Storage,
+    sources: dict[str, dict[str, Any]] | None = None,
+    keep: tuple[str, ...] | list[str] | set[str] = (),
+) -> dict[str, Any]:
+    """index.json: per source, the regions and the monthly shards that exist.
+
+    index.json is rewritten whole, so it must list every source with data, not only
+    the one a run worked on: by default every configured source is scanned. Sources
+    without any shards are left out, except those named in `keep`.
+    """
+    if sources is None:
+        from . import config
+
+        sources = config.satellites()
     index: dict[str, Any] = {"generated": datetime.now(UTC).isoformat(), "sources": {}}
     for key, sat in sources.items():
         regions = {}
@@ -174,6 +187,8 @@ def build_index(storage: Storage, sources: dict[str, dict[str, Any]]) -> dict[st
                 if k.endswith(".jsonl")
             )
             regions[region] = {"months": shards}
+        if key not in keep and not any(r["months"] for r in regions.values()):
+            continue
         index["sources"][key] = {
             "description": sat.get("description", ""),
             "cadence_minutes": sat.get("cadence_minutes"),

@@ -183,7 +183,7 @@ def run_live(
         )
         state["runs"] = state["runs"][-200:]
         storage.private.put_json(state_key(sat["key"]), state)
-    timeseries.build_index(storage, {sat["key"]: sat})
+    timeseries.build_index(storage, {**config.satellites(), sat["key"]: sat}, keep={sat["key"]})
     return {
         "sat": sat["key"],
         "processed": len(results),

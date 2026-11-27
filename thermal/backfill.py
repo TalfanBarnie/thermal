@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import pipeline, timeseries
+from . import config, pipeline, timeseries
 from .redact import redact
 from .storage import Storage, raw_key
 
@@ -300,7 +300,7 @@ def run_backfill(
     )
     state.save()
     if mode == "process" and processed:
-        timeseries.build_index(storage, {sat["key"]: sat})
+        timeseries.build_index(storage, {**config.satellites(), sat["key"]: sat}, keep={sat["key"]})
     summary = {
         "job_id": job_id,
         "mode": mode,
