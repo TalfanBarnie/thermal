@@ -383,6 +383,45 @@ def cmd_backfill(args) -> int:
     return 0
 
 
+def cmd_composites(args) -> int:
+    """Ash RGB and BT difference maps for stored cutouts, uploaded next to the products."""
+    from . import composites
+    from .products import product_prefix
+
+    settings = config.load_settings()
+    sat = config.satellite(args.sat)
+    storage = Storage(settings)
+    out_root = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="composites-"))
+    vent = (args.mark_lat, args.mark_lon) if args.mark_lat is not None else None
+    rc = 0
+    for when in args.times:
+        t = parse_time(when)
+        out_dir = out_root / t.strftime("%Y%m%dT%H%M%S")
+        report = pipeline.fetch_timestamp(
+            _client(settings), storage, sat, t, out_dir, cloudmask=False, summarise=False
+        )
+        l15 = report["products"].get("l15", {})
+        if "local_path" not in l15:
+            print(json.dumps({"time": t.isoformat(), "error": l15.get("error")}))
+            rc = 1
+            continue
+        nc = Path(l15["local_path"])
+        pngs = composites.render_all(nc, sat, out_dir / "png", vent)
+        keys = {}
+        if args.upload:
+            prefix = product_prefix(sat["key"], t)
+            for name, path in pngs.items():
+                keys[name] = f"{prefix}/{name}.png"
+                storage.public.put_file(keys[name], path, content_type="image/png")
+        boxes = {
+            "vent": (63.93, 63.83, -22.55, -22.25),
+            "south_of_vent": (63.83, 63.40, -22.80, -21.90),
+        }
+        stats = {k: composites.summary(nc, sat, b) for k, b in boxes.items()}
+        print(json.dumps({"time": t.isoformat(), "uploaded": keys, "stats": stats}, indent=1))
+    return rc
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="thermal")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -459,6 +498,15 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--buffer-days", type=int, default=30)
     sm.add_argument("--out", required=True, help="CSV path, e.g. data/samples/msg-0deg_train.csv")
     sm.set_defaults(func=cmd_sample)
+
+    cp = sub.add_parser("composites", help="Ash RGB and BT difference maps for stored cutouts")
+    cp.add_argument("--sat", default="msg-rss")
+    cp.add_argument("--times", nargs="+", required=True)
+    cp.add_argument("--out")
+    cp.add_argument("--upload", action="store_true", help="put the PNGs next to the products")
+    cp.add_argument("--mark-lat", type=float, default=63.88, help="ring drawn at this point")
+    cp.add_argument("--mark-lon", type=float, default=-22.40)
+    cp.set_defaults(func=cmd_composites)
 
     b = sub.add_parser("backfill", help="fetch many timestamps resumably")
     b.add_argument("--sat", default="msg-0deg")

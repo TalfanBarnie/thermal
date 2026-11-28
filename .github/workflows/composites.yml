@@ -1,0 +1,45 @@
+name: composites
+# Ash RGB and brightness temperature difference maps for stored cutouts, uploaded to the
+# public bucket next to the other products (derived images only, no raw data).
+on:
+  workflow_dispatch:
+    inputs:
+      sat:
+        default: msg-rss
+      times:
+        description: nominal image times (ISO 8601 UTC), space separated
+        required: true
+permissions:
+  contents: read
+jobs:
+  composites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EUMETSAT_CONSUMER_KEY: ${{ secrets.EUMETSAT_CONSUMER_KEY }}
+      EUMETSAT_CONSUMER_SECRET: ${{ secrets.EUMETSAT_CONSUMER_SECRET }}
+      B2_PRIVATE_KEY_ID: ${{ secrets.B2_PRIVATE_KEY_ID }}
+      B2_PRIVATE_APPLICATION_KEY: ${{ secrets.B2_PRIVATE_APPLICATION_KEY }}
+      B2_PUBLIC_KEY_ID: ${{ secrets.B2_PUBLIC_KEY_ID }}
+      B2_PUBLIC_APPLICATION_KEY: ${{ secrets.B2_PUBLIC_APPLICATION_KEY }}
+      B2_PRIVATE_BUCKET: ${{ vars.B2_PRIVATE_BUCKET }}
+      B2_PUBLIC_BUCKET: ${{ vars.B2_PUBLIC_BUCKET }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_PUBLIC_URL: ${{ vars.B2_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: satpy for native cropping (RSS)
+        if: ${{ inputs.sat == 'msg-rss' }}
+        run: pip install -e ".[native]"
+      - name: composites
+        env:
+          SAT: ${{ inputs.sat }}
+          TIMES: ${{ inputs.times }}
+        run: |
+          read -r -a T <<< "$TIMES"
+          thermal composites --sat "$SAT" --times "${T[@]}" --upload

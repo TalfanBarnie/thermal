@@ -279,3 +279,24 @@ def test_satpy_cropping_is_serialised():
         t.join()
     assert peak[0] == 1
     assert native.crop_native.__wrapped__ and native.crop_cloud_mask.__wrapped__
+
+
+def test_ash_rgb_recipe_and_so2_signal(tmp_path):
+    """SO2 lowers BT8.7, so BT10.8 - BT8.7 rises and the Ash RGB turns green."""
+    from thermal import composites
+
+    clear = {"IR_087": np.full((2, 2), 268.0), "IR_108": np.full((2, 2), 270.0)}
+    clear["IR_120"] = np.full((2, 2), 269.0)
+    rgb = composites.ash_rgb(clear)
+    # red (12.0-10.8 = -1) 3/6, green (10.8-8.7 = 2) 6/9, blue (270-243)/60
+    assert tuple(rgb[0, 0]) == (128, 170, 115)
+    so2 = dict(clear, IR_087=np.full((2, 2), 264.0))  # 4 K colder at 8.7 um
+    assert composites.ash_rgb(so2)[0, 0, 1] > rgb[0, 0, 1]
+    clear["IR_108"][1, 1] = np.nan
+    assert tuple(composites.ash_rgb(clear)[1, 1]) == (60, 60, 60)
+    assert composites.nearest_pixel(
+        np.array([[64.0, 64.0], [63.9, 63.9]]),
+        np.array([[-22.5, -22.4], [-22.5, -22.4]]),
+        63.9,
+        -22.41,
+    ) == (1, 1)
