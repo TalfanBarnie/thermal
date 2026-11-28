@@ -54,4 +54,11 @@ th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--gri
 th:first-child, td:first-child { text-align: left; }
 tbody tr { cursor: pointer; } tbody tr:hover { background: var(--night); }
 a { color: var(--series); }
-@media (max-width: 600px) { body { padding: 16px 16px; } .chart { height: 240px; } }
+@media (max-width: 600px) { body { padding: 16px 16px; } .chart { height: 240px; } .chart.chart-small { height: 110px; } }
+
+/* zoom: touch gestures on the plot area (one-finger vertical drags still scroll the page) */
+.chart .u-over { touch-action: pan-y; }
+.reset-zoom { font-size: 12px; padding: 2px 10px; }
+.zoom-hint { margin: 2px 0 8px; }
+.hint-touch { display: none; }
+@media (pointer: coarse) { .hint-touch { display: inline; } .hint-mouse { display: none; } }

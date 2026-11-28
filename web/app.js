@@ -207,6 +207,90 @@
   }
   function eruptionBands() { return state.eruptions.map((e) => [e.start, e.end]); }
 
+  // ---------- zoom ----------
+  // Desktop: uPlot's own drag-to-zoom and double-click reset (mouse events), shared by the
+  // two charts through the cursor sync. Touch screens get pinch to zoom, two-finger drag
+  // to pan and double-tap to reset from touchZoomPlugin, which listens to touch events
+  // only, so the mouse behaviour is untouched. One-finger vertical drags still scroll the
+  // page (touch-action: pan-y on the plot area) and a single tap still selects a point.
+  const MIN_SPAN_S = 30 * 60; // do not zoom in further than half an hour
+  const TAP_MS = 300, DOUBLE_TAP_MS = 350, TAP_MOVE_PX = 10;
+  let pendingSelect = null, lastTouchEnd = 0;
+  const allCharts = () => [chart, cloudChart].filter(Boolean);
+  function fullRange(u) { const xs = u.data[0]; return xs && xs.length ? [xs[0], xs[xs.length - 1]] : null; }
+  function setX(min, max) { for (const c of allCharts()) c.setScale("x", { min, max }); updateResetButton(); }
+  function resetZoom() { const r = chart && fullRange(chart); if (r) setX(r[0], r[1]); }
+  function isZoomed() {
+    if (!chart) return false;
+    const r = fullRange(chart), sc = chart.scales.x;
+    return !!r && sc.min != null && (sc.min > r[0] + 60 || sc.max < r[1] - 60);
+  }
+  function updateResetButton() { $("reset-zoom").hidden = !isZoomed(); }
+  function cancelPendingSelect() { if (pendingSelect) { clearTimeout(pendingSelect); pendingSelect = null; } }
+  // A click or tap selects the point under it. The point is found from the click position:
+  // on touch screens the browser sends the pointer move and the click together, before
+  // uPlot has updated its cursor, so u.cursor.idx would still be the previous point.
+  // After a touch the selection waits a moment so that a double-tap (reset zoom) does not
+  // also open the images.
+  function chartClicked(u, rows, e) {
+    const left = e.clientX - u.over.getBoundingClientRect().left;
+    const i = left >= 0 && left <= u.over.clientWidth ? u.posToIdx(left) : u.cursor.idx;
+    if (i == null || !rows[i]) return;
+    const time = rows[i].time;
+    cancelPendingSelect();
+    if (Date.now() - lastTouchEnd < 600) pendingSelect = setTimeout(() => { pendingSelect = null; select(time); }, DOUBLE_TAP_MS + 10);
+    else select(time);
+  }
+  function touchZoomPlugin() {
+    return { hooks: { init: [(u) => {
+      const over = u.over;
+      let g = null, tap = null, lastTap = 0, lastTapX = 0;
+      const xIn = (t) => t.clientX - over.getBoundingClientRect().left;
+      over.addEventListener("touchstart", (e) => {
+        if (e.touches.length === 2) {
+          const a = xIn(e.touches[0]), b = xIn(e.touches[1]);
+          g = { min: u.scales.x.min, max: u.scales.x.max, d0: Math.max(Math.abs(a - b), 10), mid0: (a + b) / 2, w: over.clientWidth };
+          tap = null; e.preventDefault();
+        } else if (e.touches.length === 1) {
+          tap = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+        } else { g = null; tap = null; }
+      }, { passive: false });
+      over.addEventListener("touchmove", (e) => {
+        if (g && e.touches.length === 2) {
+          e.preventDefault();
+          const full = fullRange(u); if (!full) return;
+          const a = xIn(e.touches[0]), b = xIn(e.touches[1]);
+          const d1 = Math.max(Math.abs(a - b), 10), mid1 = (a + b) / 2;
+          const span0 = g.max - g.min, fullSpan = full[1] - full[0];
+          const span = Math.min(Math.max(span0 * g.d0 / d1, Math.min(MIN_SPAN_S, fullSpan)), fullSpan);
+          const tMid = g.min + (g.mid0 / g.w) * span0; // the time that was under the fingers
+          let min = tMid - (mid1 / g.w) * span;        // ... stays under them
+          min = Math.max(full[0], Math.min(min, full[1] - span));
+          setX(min, min + span);
+        } else if (tap && e.touches.length === 1) {
+          const t = e.touches[0];
+          if (Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > TAP_MOVE_PX) tap = null;
+        }
+      }, { passive: false });
+      over.addEventListener("touchend", (e) => {
+        lastTouchEnd = Date.now();
+        if (g) { if (e.touches.length < 2) g = null; return; } // lifting a pinch is not a tap
+        if (!tap || e.touches.length) return;
+        const t = e.changedTouches[0], now = Date.now();
+        const isTap = now - tap.t < TAP_MS && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) < TAP_MOVE_PX;
+        tap = null;
+        if (!isTap) return;
+        if (now - lastTap < DOUBLE_TAP_MS && Math.abs(t.clientX - lastTapX) < 30) {
+          lastTap = 0;
+          e.preventDefault(); // no click for the second tap
+          cancelPendingSelect();
+          resetZoom();
+        } else { lastTap = now; lastTapX = t.clientX; }
+      }, { passive: false });
+      over.addEventListener("touchcancel", () => { g = null; tap = null; });
+    }] } };
+  }
+
   function buildCharts() {
     const real = rowsInRange();
     const rows = withGaps(real); // null entries mark gaps; indices align with chart data
@@ -225,11 +309,14 @@
     const axisOpts = { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: axis, width: 1 }, font: "12px system-ui, sans-serif" };
     const common = (el) => ({
       width: el.clientWidth, height: el.clientHeight,
+      // the same fixed right padding on both charts, so their plot areas line up (uPlot
+      // otherwise pads only the chart that shows time labels)
+      padding: [null, 24, null, null],
       cursor: { sync: { key: "thermal" }, points: { size: 10, width: 2, stroke: series, fill: css("--surface") }, drag: { x: true, y: false } },
       legend: { show: false },
       scales: { x: { time: true } },
       axes: [{ ...axisOpts, space: 80 }, { ...axisOpts, size: 64, values: (u, vals) => vals.map((v) => fmtNum(v, state.stat)) }],
-      plugins: [bandsPlugin(() => nights, css("--night")), bandsPlugin(() => erupt, css("--erupt"))],
+      plugins: [bandsPlugin(() => nights, css("--night")), bandsPlugin(() => erupt, css("--erupt")), touchZoomPlugin()],
     });
     chart = new uPlot({
       ...common($("chart")),
@@ -237,7 +324,8 @@
                    { label: "saturated", stroke: css("--sat"), width: 0, points: { show: true, size: 12, stroke: css("--sat"), fill: css("--sat"), width: 1 }, paths: () => null }],
       hooks: {
         setCursor: [(u) => showTip(u, rows)],
-        ready: [(u) => { u.over.addEventListener("click", () => { const i = u.cursor.idx; if (i != null && rows[i]) select(rows[i].time); }); }],
+        setScale: [(u, key) => { if (key === "x") updateResetButton(); }],
+        ready: [(u) => { u.over.addEventListener("click", (e) => chartClicked(u, rows, e)); }],
       },
     }, [xs, ys, sat], $("chart"));
     cloudChart = new uPlot({
@@ -245,9 +333,10 @@
       axes: [{ ...axisOpts, space: 80, show: false }, { ...axisOpts, size: 64, values: (u, vals) => vals.map((v) => Math.round(v * 100) + "%") }],
       scales: { x: { time: true }, y: { range: [0, 1] } },
       series: [{}, { label: "cloud fraction", stroke: css("--cloud"), width: 2, spanGaps: false }],
-      hooks: { ready: [(u) => { u.over.addEventListener("click", () => { const i = u.cursor.idx; if (i != null && rows[i]) select(rows[i].time); }); }] },
+      hooks: { ready: [(u) => { u.over.addEventListener("click", (e) => chartClicked(u, rows, e)); }] },
     }, [xs, cloud], $("cloud"));
     buildTable(real);
+    updateResetButton();
     if (state.selected) showImages(state.selected);
   }
   function showTip(u, rows) {
@@ -313,6 +402,7 @@
     $("region").addEventListener("change", async () => { state.region = $("region").value; await refresh(); });
     $("stat").addEventListener("change", () => { state.stat = $("stat").value; buildCharts(); writeHash(); });
     $("range").addEventListener("change", async () => { state.range = $("range").value; await refresh(); });
+    $("reset-zoom").addEventListener("click", resetZoom);
     $("theme").addEventListener("click", () => {
       const root = document.documentElement, dark = root.getAttribute("data-theme") === "dark" ||
         (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
