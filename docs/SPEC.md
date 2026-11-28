@@ -423,6 +423,24 @@ radiance-to-effusion coefficient, and the cooling kernel.
 
 Recorded from discussion so they are not lost; none of this is scheduled.
 
+- **SO2 plume in the predictors (observed 2026-11-28).** On the RSS image of
+  2024-11-21 03:05 (Sundhnúkur 7, night) the IR3.9 residual shows a weak
+  positive streak running south-west from the fissure. `thermal composites`
+  (workflow `composites.yml`; Ash RGB, BT10.8 - BT8.7 and its change against
+  the same time the previous night) shows a matching SO2 plume: BT10.8 - BT8.7
+  rises by up to about 6 to 8 K along it (box south of the vent: mean 4.2 K
+  before onset, 6.1 K at 03:05, maximum 12.4 K), already visible at 01:00.
+  No ash signal (BT12.0 - BT10.8 stays negative), little at 7.3 um (low plume,
+  water vapour opaque). SO2 absorption lowers BT8.7, a model predictor, so the
+  model predicts too little IR3.9 there and the residual goes positive: a
+  concrete case of anomalies leaking into the predictors. Options: flag
+  pixels whose BT10.8 - BT8.7 exceeds its local background by > 2 K as
+  plume-affected; retrain without 8.7 (and 7.3) and compare the error cost;
+  publish an SO2 index (summed BT10.8 - BT8.7 excess) as a series of its own.
+  Note the clear-sky BT10.8 - BT8.7 is about 4 K at these view angles, so the
+  standard Ash RGB green is nearly saturated and the plume shows better as a
+  difference from a quiet reference.
+
 - **Daytime model error** is mostly reflected sunlight at 3.9 µm, which
   depends on cloud droplet size and phase and on snow grain size, none of
   which the other channels determine. Candidate improvements, in order:
