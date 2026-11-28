@@ -394,6 +394,23 @@ def cmd_composites(args) -> int:
     out_root = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="composites-"))
     vent = (args.mark_lat, args.mark_lon) if args.mark_lat is not None else None
     rc = 0
+    ref_nc = None
+    if args.reference:
+        tr = parse_time(args.reference)
+        rep = pipeline.fetch_timestamp(
+            _client(settings),
+            storage,
+            sat,
+            tr,
+            out_root / "reference",
+            cloudmask=False,
+            summarise=False,
+        )
+        ref_nc = (
+            Path(rep["products"]["l15"]["local_path"])
+            if "local_path" in rep["products"].get("l15", {})
+            else None
+        )
     for when in args.times:
         t = parse_time(when)
         out_dir = out_root / t.strftime("%Y%m%dT%H%M%S")
@@ -406,7 +423,7 @@ def cmd_composites(args) -> int:
             rc = 1
             continue
         nc = Path(l15["local_path"])
-        pngs = composites.render_all(nc, sat, out_dir / "png", vent)
+        pngs = composites.render_all(nc, sat, out_dir / "png", vent, reference_nc=ref_nc)
         keys = {}
         if args.upload:
             prefix = product_prefix(sat["key"], t)
@@ -504,6 +521,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--times", nargs="+", required=True)
     cp.add_argument("--out")
     cp.add_argument("--upload", action="store_true", help="put the PNGs next to the products")
+    cp.add_argument("--reference", help="a quiet time on the same grid, for change maps")
     cp.add_argument("--mark-lat", type=float, default=63.88, help="ring drawn at this point")
     cp.add_argument("--mark-lon", type=float, default=-22.40)
     cp.set_defaults(func=cmd_composites)

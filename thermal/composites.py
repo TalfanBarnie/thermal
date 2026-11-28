@@ -110,11 +110,31 @@ def save(rgb: np.ndarray, path: Path, scale: int = 4, mark: tuple[int, int] | No
 
 
 def render_all(
-    nc_path: Path, sat: dict[str, Any], out_dir: Path, mark_latlon: tuple[float, float] | None
+    nc_path: Path,
+    sat: dict[str, Any],
+    out_dir: Path,
+    mark_latlon: tuple[float, float] | None,
+    reference_nc: Path | None = None,
 ) -> dict[str, Path]:
-    """Ash RGB, BT10.8 - BT8.7, BT12.0 - BT10.8 and BT7.3 PNGs; returns {name: path}."""
+    """Ash RGB, BT10.8 - BT8.7, BT12.0 - BT10.8 and BT7.3 PNGs; returns {name: path}.
+
+    BT10.8 - BT8.7 is also drawn on a sequential 2 to 10 K scale ("so2"): at the large
+    view angles over Iceland the clear-sky difference is already about 4 K, which
+    saturates the standard scale. With `reference_nc` (the same scene at a quiet time
+    on the same grid), the change in BT10.8 - BT8.7 against it is drawn too.
+    """
     d = brightness_temperatures(nc_path, sat)
     bt = d["bt"]
+    from . import render
+
+    btd = bt["IR_108"] - bt["IR_087"]
+    extra = {"btd_108_087_so2": render.colormap((btd - 2.0) / 8.0)}
+    if reference_nc is not None:
+        ref = brightness_temperatures(reference_nc, sat)["bt"]
+        if ref["IR_108"].shape == btd.shape:
+            extra["dbtd_108_087_vs_ref"] = diverging(
+                btd - (ref["IR_108"] - ref["IR_087"]), -6.0, 6.0
+            )
     mark = nearest_pixel(d["lat"], d["lon"], *mark_latlon) if mark_latlon else None
     out = {
         "ash_rgb": save(ash_rgb(bt), out_dir / "ash_rgb.png", mark=mark),
@@ -130,6 +150,8 @@ def render_all(
         ),
         "bt_073": save(grey(bt["WV_073"], 225.0, 260.0), out_dir / "bt_073.png", mark=mark),
     }
+    for name, rgb in extra.items():
+        out[name] = save(rgb, out_dir / f"{name}.png", mark=mark)
     return out
 
 

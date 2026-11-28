@@ -9,6 +9,9 @@ on:
       times:
         description: nominal image times (ISO 8601 UTC), space separated
         required: true
+      reference:
+        description: a quiet time on the same grid, for change maps (optional)
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -40,6 +43,7 @@ jobs:
         env:
           SAT: ${{ inputs.sat }}
           TIMES: ${{ inputs.times }}
+          REFERENCE: ${{ inputs.reference }}
         run: |
           read -r -a T <<< "$TIMES"
-          thermal composites --sat "$SAT" --times "${T[@]}" --upload
+          thermal composites --sat "$SAT" --times "${T[@]}" --upload ${REFERENCE:+--reference "$REFERENCE"}
