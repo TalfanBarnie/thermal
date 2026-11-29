@@ -1070,6 +1070,39 @@ How it is handled:
   A future download should not need the whole 11.5 GB: the script fetches
   everything when every question is answered yes.
 
+First build and test (2026-11-29, workflow `rttov-test.yml`, about 5 minutes):
+RTTOV 14.1 compiles with gfortran-openmp via `Makefile.PL RTTOV_F2PY=1; make`
+(the interactive `rttov_compile.sh` does not take scripted answers), with
+Python 3.11, numpy < 2 and setuptools < 74 (numpy 1.x f2py needs distutils).
+Clear-sky SEVIRI (Meteosat-11, `rtcoef_msg_4_seviri_7gas.dat`) over the sea
+off Reykjanes, a smooth subarctic-winter column (surface air 276 K, sea 279 K),
+night, view zenith 76.5 deg (RSS) and 74.3 deg (0 deg), SO2 in a layer:
+
+| case | BT10.8 - BT8.7 | dBT 8.7 | dBT 7.3 | dBT 3.9 | dBT 10.8, 12.0 |
+|---|---|---|---|---|---|
+| RSS, no SO2 | 2.48 | | | | |
+| RSS, 5 DU at 850-800 hPa (1.5-1.8 km) | 2.51 | -0.03 | -0.07 | -0.00 | 0 |
+| RSS, 10 DU at 850-800 hPa | 2.54 | -0.06 | -0.13 | -0.01 | 0 |
+| RSS, 20 and 50 DU at 850-800 hPa | 2.58 | -0.09 | -0.17 | -0.01 | 0 |
+| 0 deg, 10 DU at 850-800 hPa | 2.48 (vs 2.39) | -0.09 | -0.14 | -0.01 | 0 |
+| RSS, 10 DU at 700-600 hPa (3-4 km) | 2.96 | -0.47 | -0.85 | -0.08 | 0 |
+
+Findings: (1) SO2 changes only 8.7, 7.3 and, negligibly, 3.9 um; 10.8 and
+12.0 are untouched, as expected. (2) A low plume gives almost no signal: at
+these view angles the clear-sky 8.7 um brightness temperature (268 K) is close
+to the plume's own temperature (267 K), so there is no thermal contrast; the
+same 10 DU at 3-4 km (about 255 K) gives eight times more. (3) The flat
+response above 20 DU is `ApplyRegLimits` clipping SO2 to the coefficient
+training envelope (stretched by 20%); high, low-level volcanic SO2 is outside
+that envelope, where the guide says SO2 errors are largest. (4) The observed
+plume raised BT10.8 - BT8.7 by 2 to 8 K, which a low SO2 layer within the
+training range cannot produce in this column; candidates: a much larger or
+higher/colder plume, aerosol or droplet absorption at 8.7 um (sulphate), or a
+real atmosphere with more contrast (e.g. a surface inversion). Modelled
+clear-sky BT10.8 - BT8.7 is 2.5 K against about 4 K observed, so a realistic
+profile matters. RTTOV's sea emissivities at 76.5 deg are 0.84 (8.7 um) and
+0.86 (10.8 um).
+
 Credit line for the README, figures and papers: "Radiative transfer
 calculations use RTTOV, developed by the EUMETSAT NWP SAF; RTTOV is the
 property of EUMETSAT", plus the citation recommended in the RTTOV
