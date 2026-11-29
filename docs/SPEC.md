@@ -1055,7 +1055,20 @@ How it is handled:
   the private bucket.
 - **Copy inventory** (for art. 9.5): the licensee's own download; the private
   bucket prefix `licensed/rttov/` (archive, coefficients, any compiled build).
-  Runners keep nothing.
+  Runners keep nothing. As of 2026-11-29 the bucket holds
+  `licensed/rttov/rttov141.tar.xz` (RTTOV 14.1, uploaded by the licensee) and,
+  from `rttov-coefs.yml`, `licensed/rttov/coefs/rttov141_seviri_coefs.tar.xz`
+  (8.2 MB; sha256 c1e42ccb...b0709) with `rttov141_seviri_sha256.txt` and
+  `rttov141_seviri_all_downloaded.tsv` (names and sizes of all 1,087 files,
+  11.5 GB, that the download script fetched; only the 28 SEVIRI/MSG files,
+  47.9 MB, were kept).
+- **SEVIRI coefficients kept** (MSG1 to MSG4 each, under `rtcoef_rttov14/`):
+  `rttov13pred54L/rtcoef_msg_N_seviri_7gas.dat` (optical depth, variable SO2
+  among the seven gases), `aertable_visir/rttov_aertable_msg_N_seviri_{opac,
+  cams_43r3,icon}.dat` (aerosol), `hydrotable_visir/rttov_hydrotable_msg_N_seviri.dat`
+  (cloud) and `mfasis_nn/...` (visible fast cloud model, not needed at night).
+  A future download should not need the whole 11.5 GB: the script fetches
+  everything when every question is answered yes.
 
 Credit line for the README, figures and papers: "Radiative transfer
 calculations use RTTOV, developed by the EUMETSAT NWP SAF; RTTOV is the
