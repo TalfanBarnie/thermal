@@ -444,11 +444,13 @@ def cmd_licensed(args) -> int:
     from . import licensed
 
     storage = Storage(config.load_settings())
-    if args.action == "get":
-        digest = licensed.get(storage, args.key, Path(args.path))
-    else:
-        digest = licensed.put(storage, Path(args.path), args.key)
-    print(f"{args.action} {args.key}: sha256 {digest}")
+    if args.action == "get":  # get BUCKET_KEY LOCAL_PATH
+        digest = licensed.get(storage, args.src, Path(args.dest))
+        key = args.src
+    else:  # put LOCAL_PATH BUCKET_KEY
+        digest = licensed.put(storage, Path(args.src), args.dest)
+        key = args.dest
+    print(f"{args.action} {key}: sha256 {digest}")
     return 0
 
 
@@ -541,8 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     li = sub.add_parser("licensed", help="move licensed files (RTTOV) in the private bucket")
     li.add_argument("action", choices=["get", "put"])
-    li.add_argument("key", help="object key, must start with licensed/")
-    li.add_argument("path", help="local file")
+    li.add_argument("src", help="get: bucket key (licensed/...); put: local file")
+    li.add_argument("dest", help="get: local file; put: bucket key (licensed/...)")
     li.set_defaults(func=cmd_licensed)
 
     b = sub.add_parser("backfill", help="fetch many timestamps resumably")
