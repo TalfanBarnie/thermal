@@ -66,19 +66,20 @@ jobs:
         run: |
           set -euo pipefail
           W="$RUNNER_TEMP/rttov"; cd "$W/rttov/src"
-          # rttov_compile.sh questions (RTTOV v14 quick start): compiler flags [default
-          # gfortran-openmp], install directory [default], build the Python wrapper (y),
-          # extra flags [none], confirm (y)
+          # Non-interactive build (RTTOV v14 user guide, section 5.3 "Compiling RTTOV
+          # manually"): regenerate the Makefiles with the Python interface, then make with
+          # the gfortran-openmp flags. No netCDF (our coefficient files are ASCII). No -j:
+          # parallel make is unreliable with gfortran according to the guide.
           rc=0
-          printf '\n\ny\n\ny\n' | ../build/rttov_compile.sh > "$W/build.log" 2>&1 || rc=$?
-          echo "rttov_compile.sh exit code $rc; $(wc -l < "$W/build.log") lines of output"
-          so=$(find "$W/rttov/lib" -name 'rttov_wrapper_f2py*.so' 2>/dev/null | head -1)
+          { ../build/Makefile.PL RTTOV_F2PY=1 && make ARCH=gfortran-openmp; } > "$W/build.log" 2>&1 || rc=$?
+          echo "build exit code $rc; $(wc -l < "$W/build.log") lines of output"
+          so=$(find "$W/rttov/lib" -name 'rttov_wrapper_f2py*.so' 2>/dev/null | head -1 || true)
           if [ "$rc" -ne 0 ] || [ -z "$so" ]; then
-            echo "build failed or no Python wrapper library; error lines:"
-            grep -iE "error|cannot find|not found|no such" "$W/build.log" | grep -v "^\s*$" | head -40 || true
+            echo "build failed or no Python wrapper library; lines mentioning errors:"
+            grep -iE "error|cannot find|not found|no such|undefined reference" "$W/build.log" | head -40 || true
             exit 1
           fi
-          echo "built $(basename "$so")"
+          echo "built $(basename "$so") in $(du -sh "$W/rttov/lib" | cut -f1) of libraries"
       - name: clear-sky SEVIRI test with and without SO2
         run: |
           set -euo pipefail
