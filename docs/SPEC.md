@@ -1018,7 +1018,51 @@ concurrency group, so RSS and 0° processing never run at once; a fetch with
 an existing cutout reuses it unless `force` is set; the 1-hour near-real-time
 embargo applies to RSS images too.
 
-## 20. Remaining items to verify
+## 20. Licensed third-party software: RTTOV
+
+RTTOV (EUMETSAT NWP SAF) is used for radiative transfer modelling of the SO2
+plume work (section 11). Licence: personal NWP SAF licence for Talfan Barnie
+(agreed 2026-11). Relevant terms: use only by the licensee, within their own
+organisation and under their direct operational control (art. 3.1); no
+redistribution, transfer or sub-licensing of the software or any part of it
+to third parties (art. 3.5); keep EUMETSAT's copyright notices and mention
+EUMETSAT's property rights when publishing results (art. 5.1); on
+termination, certify that all copies have been destroyed (art. 9.5).
+
+How it is handled:
+
+- **Never in the repository.** `.gitignore` excludes RTTOV archives,
+  coefficient files (`rtcoef_*`, `sccldcoef_*`, `scaercoef_*`, ...) and
+  `licensed/`; `tests/test_licensed_files.py` fails CI if such a file, a
+  Fortran source, an `.H5` file, RTTOV header text or any tracked file over
+  5 MB is ever committed.
+- **Stored only in the private bucket** under `licensed/rttov/`.
+- **Run only on throwaway runners** in workflows that are started by hand
+  (`workflow_dispatch`), never on pull requests, and only in this repository
+  (`if: github.repository == 'TalfanBarnie/thermal'`). They download from the
+  private bucket, build and run in `$RUNNER_TEMP`, and save only our outputs.
+  No RTTOV file or build goes to GitHub artifacts or the Actions cache
+  (caches can be read by pull-request workflows, including from forks); a
+  compiled build, if kept, goes to the private bucket. Steps never print file
+  contents.
+- **Not read in Claude sessions.** The RTTOV source and coefficients do not
+  enter the assistant's environment; code is written against the public
+  user guide and Python interface documentation.
+- **Write access to the repository stays with the licensee**: anyone who can
+  edit workflows could reach the private bucket secret, and with it RTTOV.
+- **Outputs.** Retrievals, emission rates and figures are published with the
+  credit line below. Large lookup tables of RTTOV-simulated radiances stay in
+  the private bucket.
+- **Copy inventory** (for art. 9.5): the licensee's own download; the private
+  bucket prefix `licensed/rttov/` (archive, coefficients, any compiled build).
+  Runners keep nothing.
+
+Credit line for the README, figures and papers: "Radiative transfer
+calculations use RTTOV, developed by the EUMETSAT NWP SAF; RTTOV is the
+property of EUMETSAT", plus the citation recommended in the RTTOV
+documentation for the version used.
+
+## 21. Remaining items to verify
 
 - Exact handover times in `data/platform_history.csv` (the backfill records
   the platform of every fetched product, which will confirm them).

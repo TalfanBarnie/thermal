@@ -13,3 +13,18 @@ venv/
 *.nat
 data/raw/
 scratch/
+# RTTOV (NWP SAF licence: personal, no redistribution). Never commit the software,
+# its coefficient files or anything unpacked from them; they live only in the private
+# bucket under licensed/rttov/ and on throwaway workflow runners.
+licensed/
+rttov*/
+RTTOV*/
+*rttov*.tar*
+*RTTOV*.tar*
+*rttov*.zip
+rtcoef_*
+sccldcoef_*
+scaercoef_*
+mietable*
+mfasis*
+*.H5

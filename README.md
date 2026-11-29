@@ -57,4 +57,11 @@ only; the material below has its own terms.
   with manual corrections. Please cite those sources if you reuse it.
 - **uPlot.** The web app vendors [uPlot](https://github.com/leeoniya/uPlot),
   MIT licensed; its licence file is in `web/vendor/`.
+- **RTTOV.** Radiative transfer calculations (SO2 work, in progress) use
+  RTTOV, developed by the EUMETSAT NWP SAF; RTTOV is the property of
+  EUMETSAT. It is used under a personal NWP SAF licence that forbids
+  redistribution, so neither the software nor its coefficient files are in
+  this repository, and nothing here provides them. To run those parts you
+  need your own licence from the [NWP SAF](https://nwp-saf.eumetsat.int/).
+  CI fails if RTTOV files are ever committed (`tests/test_licensed_files.py`).
 
