@@ -1103,6 +1103,56 @@ clear-sky BT10.8 - BT8.7 is 2.5 K against about 4 K observed, so a realistic
 profile matters. RTTOV's sea emissivities at 76.5 deg are 0.84 (8.7 um) and
 0.86 (10.8 um).
 
+Experiments on the real column (2026-11-29, `rttov-test.yml` run 4): Keflavik
+radiosonde 2024-11-21 00 UTC (Wyoming archive; cold northerly outbreak, 269 K at
+the surface, moist layer to 1.4 km capped by an inversion near 1.6-1.8 km, wind
+from 352-9 deg at 11-17 m/s up to 3 km), sea skin 279 K, RSS view (76.5 deg),
+night. Change against the clear case (K), regression-limit clipping off; with
+clipping on, SO2 at 0.9-1.4 km saturates at 50 DU (dBT8.7 -0.53):
+
+| case (layer) | 10.8-8.7 | 12-10.8 | 3.9 | 7.3 | 8.7 | 10.8 | 12.0 | 13.4 |
+|---|---|---|---|---|---|---|---|---|
+| clear | 3.07 | -2.56 | | | | | | |
+| SO2 50 DU, 1.0-1.4 km | 4.70 | -2.56 | -0.10 | -0.99 | -1.63 | 0 | 0 | 0 |
+| SO2 200 DU, 1.0-1.4 km | 7.27 | -2.56 | -0.29 | -1.24 | -4.20 | 0 | 0 | 0 |
+| SO2 200 DU, 1.7-2.0 km | 8.18 | -2.56 | -0.25 | -2.09 | -5.11 | 0 | 0 | 0 |
+| SO2 200 DU, 2.4-2.8 km | 11.86 | -2.56 | -0.61 | -3.75 | -8.79 | 0 | 0 | 0 |
+| sulphate 1e-7 kg/kg, 1.0-1.4 km | 3.53 | -2.28 | -2.28 | -0.15 | -1.82 | -1.36 | -1.08 | -0.98 |
+| sulphate 1e-6 kg/kg | 3.63 | -1.40 | -10.35 | -0.83 | -10.26 | -9.71 | -8.55 | -3.76 |
+| liquid cloud 1e-6 kg/kg, Deff 10 um | 3.56 | -2.25 | -1.97 | -0.20 | -2.12 | -1.63 | -1.32 | -1.05 |
+| liquid cloud 1e-5 kg/kg | 4.21 | -1.17 | -9.48 | -0.99 | -11.95 | -10.81 | -9.43 | -4.22 |
+
+Observed plume signature (`thermal composites --reference 2024-11-20T03:05`):
+plume pixels (BT10.8 - BT8.7 risen > 2 K) minus plume-free pixels nearby, same
+image:
+
+| time | n | 3.9 | 7.3 | 8.7 | 9.7 | 10.8 | 12.0 | 13.4 | 10.8-8.7 plume / bg | heading |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 01:00 | 11 | +0.52 | -1.34 | -6.59 | -1.67 | -3.70 | -3.24 | -1.52 | 6.87 / 3.98 | 183 deg |
+| 03:05 | 33 | -3.01 | -1.57 | -7.38 | -1.22 | -2.46 | -1.65 | -0.53 | 8.76 / 3.84 | 175 deg |
+
+Interpretation: (1) the plume cools 10.8 and 12.0 um by 1.6-3.7 K, which SO2
+cannot do (it leaves them unchanged), so the plume also carries particles:
+sulphate droplets or water droplets, which have almost the same SEVIRI
+fingerprint (8.7 : 10.8 : 12.0 about 1.3 : 1 : 0.8, 3.9 um cooled more than
+10.8 um, BT12.0 - BT10.8 less negative), at roughly 1e-7 kg/kg sulphate or
+1e-6 kg/kg water in a 350 m layer. SEVIRI cannot tell these two apart. (2) The
+8.7 um deficit beyond that particle fingerprint (about -4 K at 03:05, -2 K at
+01:00) is the SO2 part; with the 7.3 um deficit (-1.6 K) it points to a low
+plume (1-2 km) of order 100-200 DU near the vent, well outside RTTOV's SO2
+training range, so the number is an order of magnitude only. A high plume
+would cool 7.3 um much more. (3) The model's clear-sky BT10.8 - BT8.7 (3.1 K)
+is now close to the observed background (3.8-4.0 K); observed background BT10.8
+is about 3 K warmer than modelled, so the sea skin is probably above 279 K or
+the marine boundary layer differs from Keflavik's. (4) The plume heading (175-183
+deg) matches the wind at several heights (0.6, 1.0-1.4, 1.6-2.2 and 2.4-3 km),
+so it does not fix the height; parallax (about 4 km horizontal shift per km of
+height away from the satellite at this view angle) biases it and could itself
+be used, with the 0 deg view, for a stereo height. (5) This confirms the
+predictor leak (section 11): along the plume BT8.7 drops 7 K while BT10.8 drops
+2.5 K, so the background model, which predicts IR3.9 partly from 8.7 um, predicts
+too little IR3.9 there.
+
 Credit line for the README, figures and papers: "Radiative transfer
 calculations use RTTOV, developed by the EUMETSAT NWP SAF; RTTOV is the
 property of EUMETSAT", plus the citation recommended in the RTTOV
