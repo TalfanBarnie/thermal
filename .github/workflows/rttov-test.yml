@@ -49,7 +49,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gfortran > /dev/null
           gfortran --version | head -1
-          pip install -q "numpy<2" -e .
+          # numpy 1.x f2py builds through distutils, which setuptools >= 74 no longer
+          # fully provides (distutils.msvccompiler), so pin setuptools for the build
+          pip install -q "numpy<2" "setuptools<74" -e .
       - name: fetch RTTOV and the SEVIRI coefficients (outside the checkout)
         run: |
           set -euo pipefail
@@ -76,7 +78,8 @@ jobs:
           so=$(find "$W/rttov/lib" -name 'rttov_wrapper_f2py*.so' 2>/dev/null | head -1 || true)
           if [ "$rc" -ne 0 ] || [ -z "$so" ]; then
             echo "build failed or no Python wrapper library; lines mentioning errors:"
-            grep -iE "error|cannot find|not found|no such|undefined reference" "$W/build.log" | head -40 || true
+            grep -E "Error:|error:|Error [0-9]|[A-Za-z]+Error|No module|undefined reference|cannot find|No such file" "$W/build.log" \
+              | grep -vE "^(cd |ar |gfortran |gcc )" | head -40 || true
             exit 1
           fi
           echo "built $(basename "$so") in $(du -sh "$W/rttov/lib" | cut -f1) of libraries"
