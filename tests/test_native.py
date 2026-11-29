@@ -4,6 +4,7 @@ Data Tailor cutout. satpy itself is not needed for these tests."""
 from datetime import UTC, datetime
 
 import numpy as np
+import pytest
 import xarray as xr
 from pyproj import CRS, Transformer
 
@@ -300,3 +301,28 @@ def test_ash_rgb_recipe_and_so2_signal(tmp_path):
         63.9,
         -22.41,
     ) == (1, 1)
+
+
+def test_plume_signature_finds_a_synthetic_plume(tmp_path, monkeypatch):
+    from thermal import composites
+
+    lat = np.repeat(np.linspace(64.0, 63.3, 30)[:, None], 40, axis=1)
+    lon = np.repeat(np.linspace(-23.2, -21.9, 40)[None, :], 30, axis=0)
+    base = {c: np.full(lat.shape, 270.0) for c in ("IR_039", "IR_087", "IR_108", "IR_120")}
+    base["IR_087"] = base["IR_087"] - 3.0
+    plume = dict(base)
+    # a plume running south-south-west from the vent at (63.88, -22.40)
+    east, north = composites._km(63.88, -22.40, lat, lon)
+    along = east * np.sin(np.radians(200)) + north * np.cos(np.radians(200))
+    across = east * np.cos(np.radians(200)) - north * np.sin(np.radians(200))
+    mask = (along > 0) & (along < 45) & (abs(across) < 3)
+    plume["IR_087"] = np.where(mask, base["IR_087"] - 5.0, base["IR_087"])
+    calls = iter([{"bt": plume, "lat": lat, "lon": lon}, {"bt": base, "lat": lat, "lon": lon}])
+    monkeypatch.setattr(composites, "brightness_temperatures", lambda path, sat: next(calls))
+    sig = composites.plume_signature(
+        tmp_path / "a.nc", tmp_path / "b.nc", {}, (63.87, 63.30, -23.2, -21.9), (63.88, -22.40)
+    )
+    assert sig["n_plume"] > 10 and sig["n_background"] > 100
+    assert sig["plume_minus_background"]["IR_087"] == pytest.approx(-5.0)
+    assert sig["plume_minus_background"]["IR_108"] == pytest.approx(0.0)
+    assert abs(sig["heading_deg"] - 200) < 8

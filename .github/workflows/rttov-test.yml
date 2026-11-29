@@ -1,7 +1,8 @@
 name: rttov build and test
 # Build RTTOV (with its Python wrapper) on a throwaway runner from the copies in the
-# private bucket, then run a clear-sky SEVIRI test with and without an SO2 layer
-# (thermal/so2_rt.py) and print the simulated brightness temperatures.
+# private bucket, then run SO2, sulphate and cloud experiments on the Keflavik radiosonde
+# of 2024-11-21 00 UTC (thermal/so2_rt.py, public Wyoming archive) and print the
+# simulated brightness temperatures.
 #
 # RTTOV is used under a personal NWP SAF licence that forbids redistribution (SPEC
 # section 20): started by hand only, runs only in this repository, works outside the
@@ -83,26 +84,16 @@ jobs:
             exit 1
           fi
           echo "built $(basename "$so") in $(du -sh "$W/rttov/lib" | cut -f1) of libraries"
-      - name: clear-sky SEVIRI test with and without SO2
+      - name: SO2, sulphate and cloud experiments on the Keflavik sounding
+        env:
+          SONDE_URL: https://weather.uwyo.edu/wsgi/sounding?datetime=2024-11-21%2000:00:00&id=04018&src=UNKNOWN&type=TEXT:CSV
         run: |
           set -euo pipefail
           W="$RUNNER_TEMP/rttov"
+          curl -sS --fail --max-time 120 -o "$W/sonde.csv" "$SONDE_URL"
+          echo "sounding: $(wc -l < "$W/sonde.csv") lines"
           export PYTHONPATH="$W/rttov/wrapper:$W/rttov/lib:${PYTHONPATH:-}"
-          python - <<'EOF'
-          import json, os
-          from thermal import so2_rt
-          coef = os.path.join(os.environ["RUNNER_TEMP"], "rttov", "rttov", "rtcoef_rttov14",
-                              "rttov13pred54L", "rtcoef_msg_4_seviri_7gas.dat")
-          atm = so2_rt.subarctic_winter()
-          out = so2_rt.simulate(atm, so2_rt.test_cases(), coef)
-          print(json.dumps(out, indent=1))
-          print("summary (K): case, BT10.8-BT8.7, change at 8.7 / 7.3 / 10.8 / 12.0 um")
-          for row in out["cases"]:
-              d = row.get("dbt", {})
-              print(f"{row['name']:>16} {row.get('btd_108_087', float('nan')):7.2f} "
-                    + " ".join(f"{d.get(k, float('nan')):7.2f}"
-                               for k in ("IR_087", "WV_073", "IR_108", "IR_120")))
-          EOF
+          python -m thermal.so2_rt --sonde "$W/sonde.csv" --coef-dir "$W/rttov/rtcoef_rttov14"
       - name: clean up
         if: always()
         run: rm -rf "$RUNNER_TEMP/rttov"

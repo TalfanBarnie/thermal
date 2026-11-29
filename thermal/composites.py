@@ -35,7 +35,7 @@ def brightness_temperatures(nc_path: Path, sat: dict[str, Any]) -> dict[str, Any
         lat, lon, _ = geo.geolocate(ds)
         inv = {v: k for k, v in sat["variable_map"].items()}
         bt = {}
-        for ch in ("WV_062", "WV_073", "IR_087", "IR_097", "IR_108", "IR_120", "IR_134"):
+        for ch in ("IR_039", "WV_062", "WV_073", "IR_087", "IR_097", "IR_108", "IR_120", "IR_134"):
             var = inv.get(ch)
             if var in ds.variables:
                 bt[ch] = brightness_temperature(np.asarray(ds[var].values, float), platform, ch)
@@ -178,4 +178,70 @@ def summary(nc_path: Path, sat: dict[str, Any], box: tuple[float, float, float, 
             if x.size
             else None
         )
+    return out
+
+
+def _km(lat0, lon0, lat, lon):
+    """Local east/north offsets (km) of lat/lon from a reference point."""
+    east = (lon - lon0) * 111.32 * np.cos(np.radians(lat0))
+    north = (lat - lat0) * 110.57
+    return east, north
+
+
+def plume_signature(
+    nc_path: Path,
+    reference_nc: Path,
+    sat: dict[str, Any],
+    box: tuple[float, float, float, float],
+    vent: tuple[float, float],
+    threshold_k: float = 2.0,
+    background_k: float = 0.5,
+    exclude_km: float = 6.0,
+) -> dict[str, Any]:
+    """Observed brightness temperature signature of an SO2-bearing plume.
+
+    Plume pixels are those inside `box` (N, S, W, E) whose BT10.8 - BT8.7 has risen by
+    more than `threshold_k` against the same scene at a quiet reference time; background
+    pixels are those in the box whose rise is under `background_k`. Pixels within
+    `exclude_km` of the vent are left out (lava heat). Returns mean BTs of both groups,
+    their difference per channel, and the plume's heading from the vent (degrees from
+    north, the direction it travels towards) from a weighted principal axis.
+    """
+    d, r = brightness_temperatures(nc_path, sat), brightness_temperatures(reference_nc, sat)
+    bt, ref, lat, lon = d["bt"], r["bt"], d["lat"], d["lon"]
+    if ref["IR_108"].shape != bt["IR_108"].shape:
+        raise ValueError("reference cutout is on a different grid")
+    n, s, w, e = box
+    east, north = _km(vent[0], vent[1], lat, lon)
+    inbox = (lat <= n) & (lat >= s) & (lon >= w) & (lon <= e) & (np.hypot(east, north) > exclude_km)
+    rise = (bt["IR_108"] - bt["IR_087"]) - (ref["IR_108"] - ref["IR_087"])
+    plume = inbox & np.isfinite(rise) & (rise > threshold_k)
+    back = inbox & np.isfinite(rise) & (rise < background_k)
+    out: dict[str, Any] = {"n_plume": int(plume.sum()), "n_background": int(back.sum())}
+    if plume.sum() < 3 or back.sum() < 3:
+        return out
+    out["mean_rise_btd_108_087"] = round(float(rise[plume].mean()), 2)
+    out["max_rise_btd_108_087"] = round(float(rise[plume].max()), 2)
+    out["plume_bt"] = {c: round(float(np.nanmean(v[plume])), 2) for c, v in bt.items()}
+    out["background_bt"] = {c: round(float(np.nanmean(v[back])), 2) for c, v in bt.items()}
+    out["plume_minus_background"] = {
+        c: round(out["plume_bt"][c] - out["background_bt"][c], 2) for c in bt
+    }
+    for name, a, b in (("btd_108_087", "IR_108", "IR_087"), ("btd_120_108", "IR_120", "IR_108")):
+        out[f"plume_{name}"] = round(out["plume_bt"][a] - out["plume_bt"][b], 2)
+        out[f"background_{name}"] = round(out["background_bt"][a] - out["background_bt"][b], 2)
+    # heading: weighted principal axis of plume pixels about the vent, pointing away from it
+    wgt = rise[plume]
+    x, y = east[plume], north[plume]
+    cov = np.cov(np.vstack([x, y]), aweights=wgt)
+    vals, vecs = np.linalg.eigh(cov)
+    ax = vecs[:, int(np.argmax(vals))]
+    if ax @ np.array([np.average(x, weights=wgt), np.average(y, weights=wgt)]) < 0:
+        ax = -ax
+    out["heading_deg"] = round(float((np.degrees(np.arctan2(ax[0], ax[1])) + 360.0) % 360.0), 1)
+    out["plume_length_km"] = round(float(np.hypot(x, y).max()), 1)
+    out["plume_centroid_km_east_north"] = [
+        round(float(np.average(x, weights=wgt)), 1),
+        round(float(np.average(y, weights=wgt)), 1),
+    ]
     return out

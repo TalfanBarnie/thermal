@@ -124,29 +124,65 @@ def subarctic_winter(
 
 @dataclass
 class Case:
+    """One simulated scene: SO2 (DU), sulphate droplets (OPAC SUSO, kg/kg) and/or liquid
+    water cloud (kg/kg, effective diameter um, full cover) in the plume layer."""
+
     name: str
     so2_du: float = 0.0
     plume_hpa: tuple[float, float] = (850.0, 800.0)  # bottom, top of the plume layer
     satzen: float = 76.5
     satazi: float = 0.0
+    suso_kgkg: float = 0.0
+    clw_kgkg: float = 0.0
+    clw_deff_um: float = 10.0
+    t_skin: float | None = None  # override the column's skin temperature
+    reference: str | None = None  # case to difference against (default: first clear case)
 
 
 def plume_layers(atm: Atmosphere, bottom_hpa: float, top_hpa: float) -> np.ndarray:
     return (atm.p_full <= bottom_hpa) & (atm.p_full >= top_hpa)
 
 
-def simulate(atm: Atmosphere, cases: list[Case], coef_file: str, verbose: bool = False) -> dict:
-    """Run RTTOV clear-sky for each case; returns BTs (K) by SEVIRI channel name.
+CHANNEL_ORDER = ("IR_039", "WV_062", "WV_073", "IR_087", "IR_097", "IR_108", "IR_120", "IR_134")
 
-    Needs pyrttov (only on a runner that built RTTOV). Gas units are ppmv over moist air;
-    RTTOV provides the IR sea surface emissivity (SurfEmisRefl left negative)."""
+
+def simulate(
+    atm: Atmosphere,
+    cases: list[Case],
+    coef_file: str,
+    aer_file: str | None = None,
+    hydro_file: str | None = None,
+    apply_reg_limits: bool = True,
+    verbose: bool = False,
+) -> dict:
+    """Run RTTOV for each case; returns BTs (K) by SEVIRI channel name and, per case, the
+    change against its reference case.
+
+    Needs pyrttov (only on a runner that built RTTOV). Gas units are ppmv over moist air,
+    aerosol and cloud amounts are mass mixing ratios (kg/kg); RTTOV provides the IR sea
+    surface emissivity. Aerosol and cloud scattering are switched on only when a case
+    needs them (and the optical property file is given)."""
     import pyrttov
     from pyrttov.rttype import gasUnitType
 
+    want_aer = any(c.suso_kgkg > 0 for c in cases)
+    want_hydro = any(c.clw_kgkg > 0 for c in cases)
+    if want_aer and not aer_file:
+        raise ValueError("sulphate cases need the aertable file")
+    if want_hydro and not hydro_file:
+        raise ValueError("cloud cases need the hydrotable file")
+
     rt = pyrttov.Rttov()
     rt.FileCoef = coef_file
+    if want_aer:
+        rt.FileAertable = aer_file
+    if want_hydro:
+        rt.FileHydrotable = hydro_file
     rt.Options.SO2Data = True
-    rt.Options.ApplyRegLimits = True
+    rt.Options.Aerosols = want_aer
+    rt.Options.Hydrometeors = want_hydro
+    rt.Options.ApplyRegLimits = apply_reg_limits
+    rt.Options.Verbose = verbose
     rt.Options.VerboseWrapper = verbose
     rt.Options.NprofsPerCall = len(cases)
     rt.Options.StoreEmisRefl = True
@@ -162,14 +198,28 @@ def simulate(atm: Atmosphere, cases: list[Case], coef_file: str, verbose: bool =
     prof.T = np.tile(atm.t, (n, 1))
     prof.Q = np.tile(q_kgkg_to_ppmv(atm.q), (n, 1))
     so2 = np.zeros((n, nlay))
+    suso = np.zeros((n, nlay))
+    clw = np.zeros((n, nlay))
     for i, c in enumerate(cases):
+        layers = plume_layers(atm, *c.plume_hpa)
         if c.so2_du > 0:
-            so2[i] = du_to_ppmv(c.so2_du, atm.p_half, plume_layers(atm, *c.plume_hpa))
+            so2[i] = du_to_ppmv(c.so2_du, atm.p_half, layers)
+        suso[i, layers] = c.suso_kgkg
+        clw[i, layers] = c.clw_kgkg
     prof.SO2 = np.maximum(so2, 1e-6)  # tiny background
+    if want_aer:
+        prof.MmrAer = True
+        prof.Suso = suso
+    if want_hydro:
+        prof.MmrHydro = True
+        prof.Clwd = clw
+        prof.ClwDeff = np.where(clw > 0, np.array([[c.clw_deff_um] for c in cases]), 0.0)
+        prof.HydroFrac = (clw > 0).astype(float)
     prof.Angles = np.array([[c.satzen, c.satazi, 120.0, 0.0] for c in cases])  # night
     q2m_ppmv = float(q_kgkg_to_ppmv(np.array([atm.q2m]))[0])
     prof.NearSurface = np.tile([[[atm.t2m, q2m_ppmv, 5.0, 0.0, 100000.0]]], (n, 1, 1))
-    prof.Skin = np.tile([[[atm.t_skin, 35.0, 0.0, 0.0, 3.0, 5.0, 15.0, 0.1, 0.3]]], (n, 1, 1))
+    tskin = [c.t_skin if c.t_skin is not None else atm.t_skin for c in cases]
+    prof.Skin = np.array([[[ts, 35.0, 0.0, 0.0, 3.0, 5.0, 15.0, 0.1, 0.3]] for ts in tskin])
     surftype = 1 if atm.surface == "sea" else 0  # surftype_sea, ocean water
     prof.SurfType = np.tile([[[surftype, 1]]], (n, 1, 1)).astype(np.int32)
     prof.SurfGeom = np.tile([atm.lat, atm.lon, 0.0], (n, 1))
@@ -182,8 +232,8 @@ def simulate(atm: Atmosphere, cases: list[Case], coef_file: str, verbose: bool =
     minor = getattr(rt, "RttovMinorVersion", "?")
     out = {
         "rttov_version": f"{major}.{minor}",
+        "apply_reg_limits": apply_reg_limits,
         "nchannels": int(rt.Nchannels),
-        "channel_index": channels,
         "channel_wavelength_um": {k: round(float(wl[v]), 3) for k, v in channels.items()},
         "cases": [],
     }
@@ -192,21 +242,53 @@ def simulate(atm: Atmosphere, cases: list[Case], coef_file: str, verbose: bool =
             "name": c.name,
             "so2_du": c.so2_du,
             "so2_du_check": round(ppmv_to_du(so2[i], atm.p_half), 3),
+            "suso_kgkg": c.suso_kgkg,
+            "clw_kgkg": c.clw_kgkg,
             "plume_hpa": list(c.plume_hpa),
             "satzen": c.satzen,
+            "t_skin": tskin[i],
             "bt": {k: round(float(bt[i, v]), 3) for k, v in channels.items()},
         }
         if emis is not None:
             e = emis.reshape(n, -1)  # one surface
             row["sea_emissivity"] = {k: round(float(e[i, v]), 4) for k, v in channels.items()}
+        row["btd_108_087"] = round(row["bt"]["IR_108"] - row["bt"]["IR_087"], 3)
+        row["btd_120_108"] = round(row["bt"]["IR_120"] - row["bt"]["IR_108"], 3)
         out["cases"].append(row)
-    base = {c["satzen"]: c["bt"] for c in out["cases"] if c["so2_du"] == 0}
-    for row in out["cases"]:
-        ref = base.get(row["satzen"])
-        if ref:
-            row["dbt"] = {k: round(row["bt"][k] - ref[k], 3) for k in row["bt"]}
-            row["btd_108_087"] = round(row["bt"]["IR_108"] - row["bt"]["IR_087"], 3)
+    by_name = {r["name"]: r for r in out["cases"]}
+    for c, row in zip(cases, out["cases"], strict=True):
+        ref_name = c.reference or next(
+            (
+                x.name
+                for x in cases
+                if x.so2_du == 0
+                and x.suso_kgkg == 0
+                and x.clw_kgkg == 0
+                and x.satzen == c.satzen
+                and (x.t_skin or atm.t_skin) == (c.t_skin or atm.t_skin)
+            ),
+            None,
+        )
+        ref = by_name.get(ref_name)
+        if ref is not None:
+            row["reference"] = ref_name
+            row["dbt"] = {k: round(row["bt"][k] - ref["bt"][k], 3) for k in row["bt"]}
     return out
+
+
+def summary_table(result: dict) -> str:
+    """Plain-text table: per case, BT10.8 - BT8.7, BT12.0 - BT10.8 and the change at
+    each thermal channel against the case's reference (K)."""
+    cols = ("IR_039", "WV_073", "IR_087", "IR_108", "IR_120", "IR_134")
+    head = f"{'case':>26} {'10.8-8.7':>8} {'12-10.8':>8} " + " ".join(f"{c:>7}" for c in cols)
+    lines = [f"apply_reg_limits={result['apply_reg_limits']}  (change vs reference, K)", head]
+    for row in result["cases"]:
+        d = row.get("dbt", {})
+        lines.append(
+            f"{row['name']:>26} {row['btd_108_087']:8.2f} {row['btd_120_108']:8.2f} "
+            + " ".join(f"{d.get(k, float('nan')):7.2f}" for k in cols)
+        )
+    return "\n".join(lines)
 
 
 def test_cases() -> list[Case]:
@@ -216,3 +298,94 @@ def test_cases() -> list[Case]:
     cases += [Case(f"0deg_{du}DU", du, satzen=74.3) for du in (0, 10)]
     cases += [Case(f"rss_high_{du}DU", du, plume_hpa=(700.0, 600.0)) for du in (10,)]
     return cases
+
+
+def sounding_cases() -> list[Case]:
+    """Scenarios for the Keflavik 21 Nov 2024 00 UTC column, RSS view (76.5 deg):
+    SO2 at three heights (inside the moist boundary layer 900-850 hPa, about 0.9-1.4 km;
+    just above the inversion 820-780 hPa, 1.7-2.1 km; 750-700 hPa, 2.4-2.9 km), sulphate
+    droplets and thin liquid water cloud in the boundary-layer plume, one mixture, and
+    sea skin temperatures 277 and 281 K around the 279 K default."""
+    low, mid, high = (900.0, 850.0), (820.0, 780.0), (750.0, 700.0)
+    cases = [Case("clear")]
+    cases += [Case(f"so2_low_{du}DU", du, low) for du in (5, 10, 20, 50, 100, 200, 500)]
+    cases += [Case(f"so2_mid_{du}DU", du, mid) for du in (10, 50, 200)]
+    cases += [Case(f"so2_high_{du}DU", du, high) for du in (10, 50, 200)]
+    cases += [Case(f"suso_low_{m:.0e}", 0.0, low, suso_kgkg=m) for m in (1e-8, 1e-7, 1e-6, 1e-5)]
+    cases += [Case(f"clw_low_{m:.0e}", 0.0, low, clw_kgkg=m) for m in (1e-6, 1e-5, 1e-4)]
+    cases += [Case("so2_50DU+suso_1e-6", 50.0, low, suso_kgkg=1e-6)]
+    cases += [Case(f"clear_tskin_{t:.0f}", t_skin=t) for t in (277.0, 281.0)]
+    cases += [Case(f"so2_low_50DU_tskin_{t:.0f}", 50.0, low, t_skin=t) for t in (277.0, 281.0)]
+    return cases
+
+
+def run_experiments(sonde_csv: str, coef_dir: str, t_skin: float = 279.0) -> dict:
+    """The SO2 / sulphate / cloud experiments on a sounding column (RSS view), with the
+    regression-limit clipping on and off, plus wind against height. Needs pyrttov."""
+    import os
+
+    from . import sounding
+
+    sonde = sounding.parse_wyoming_csv(sonde_csv)
+    atm = sounding.to_atmosphere(sonde, t_skin=t_skin)
+    coef = os.path.join(coef_dir, "rttov13pred54L", "rtcoef_msg_4_seviri_7gas.dat")
+    aer = os.path.join(coef_dir, "aertable_visir", "rttov_aertable_msg_4_seviri_opac.dat")
+    hydro = os.path.join(coef_dir, "hydrotable_visir", "rttov_hydrotable_msg_4_seviri.dat")
+    cases = sounding_cases()
+    runs = [simulate(atm, cases, coef, aer, hydro, apply_reg_limits=a) for a in (True, False)]
+    z = atm.layer_height_km()
+    layers = {}
+    for name, (bottom, top) in {
+        "low": (900.0, 850.0),
+        "mid": (820.0, 780.0),
+        "high": (750.0, 700.0),
+    }.items():
+        m = plume_layers(atm, bottom, top)
+        layers[name] = {
+            "hpa": [bottom, top],
+            "height_km": [round(float(z[m].min()), 2), round(float(z[m].max()), 2)],
+            "t_k": round(float(atm.t[m].mean()), 1),
+        }
+    heights = np.arange(200.0, 3200.0, 200.0)
+    wind = sounding.wind_profile(sonde, heights)
+    return {
+        "column": {
+            "levels": int(atm.p_half.size),
+            "t2m": round(atm.t2m, 2),
+            "t_skin": atm.t_skin,
+            "plume_layers": layers,
+            **atm.meta,
+        },
+        "wind": [
+            {
+                "z_m": int(h),
+                "from_deg": round(float(d), 0),
+                "towards_deg": round(float((d + 180) % 360), 0),
+                "speed": round(float(s), 1),
+            }
+            for h, d, s in zip(heights, wind["from_deg"], wind["speed"], strict=True)
+        ],
+        "runs": runs,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(description="RTTOV SO2 plume experiments on a sounding")
+    ap.add_argument("--sonde", required=True, help="Wyoming CSV sounding file")
+    ap.add_argument("--coef-dir", required=True, help="the rtcoef_rttov14 directory")
+    ap.add_argument("--t-skin", type=float, default=279.0)
+    args = ap.parse_args(argv)
+    with open(args.sonde) as fh:
+        result = run_experiments(fh.read(), args.coef_dir, args.t_skin)
+    print(json.dumps({k: v for k, v in result.items() if k != "runs"}, indent=1))
+    for run in result["runs"]:
+        print(summary_table(run))
+    print(json.dumps(result["runs"], indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

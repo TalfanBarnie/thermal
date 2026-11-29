@@ -42,3 +42,53 @@ def test_test_cases_have_a_reference_for_each_view():
     cases = so2_rt.test_cases()
     zero_views = {c.satzen for c in cases if c.so2_du == 0}
     assert {c.satzen for c in cases} <= zero_views
+
+
+def test_sounding_reader_and_column(tmp_path):
+    from thermal import sounding
+
+    text = (
+        "time,longitude,latitude,pressure_hPa,geopotential height_m,temperature_C,"
+        "dew point temperature_C,ice point temperature_C,relative humidity_%,"
+        "humidity wrt ice_%,mixing ratio_g/kg,wind direction_degree,wind speed_m/s\n"
+    )
+    levels = [  # p, z, T, w, wdir, wspd
+        (1020.0, 40, -4.0, 1.5, 10, 6),
+        (1020.0, 41, -4.0, 1.5, 10, 6),  # duplicate pressure, dropped
+        (900.0, 1000, -12.0, 1.4, 355, 12),
+        (850.0, 1450, -15.5, 0.8, 0, 16),
+        (800.0, 1900, -15.5, 0.1, 5, 12),
+        (500.0, 5300, -35.0, 0.05, 350, 18),
+        (100.0, 15900, -63.0, 0.002, 320, 26),
+        (30.0, 22700, -76.0, 0.002, 320, 24),
+    ]
+    for p, z, t, w, d, s in levels:
+        text += f"2024-11-20 23:00:00,-22.61,63.97,{p},{z},{t},,,,,{w},{d},{s}\n"
+    sonde = sounding.parse_wyoming_csv(text)
+    assert sonde["p"].size == 7 and np.all(np.diff(sonde["p"]) < 0)
+    atm = sounding.to_atmosphere(sonde, t_skin=279.0)
+    assert atm.p_half[-1] == 1020.0 and atm.p_half[0] == pytest.approx(0.005)
+    assert np.all(np.diff(atm.p_half) > 0)
+    assert atm.t2m == pytest.approx(269.15) and atm.t_skin == 279.0
+    # interpolated in log-pressure inside the sounding, blended to climatology above
+    i = int(np.argmin(abs(atm.p_full - 850.0)))
+    assert atm.t[i] == pytest.approx(257.65, abs=0.6)
+    assert np.all(atm.t > 150) and np.all(atm.q > 0)
+    wind = sounding.wind_profile(sonde, np.array([1000.0, 1450.0]))
+    assert wind["from_deg"][0] == pytest.approx(355, abs=1)
+    assert wind["from_deg"][1] == pytest.approx(0, abs=1) or wind["from_deg"][1] > 359
+
+
+def test_sounding_cases_have_references():
+    cases = so2_rt.sounding_cases()
+    names = [c.name for c in cases]
+    assert len(names) == len(set(names))
+    assert any(c.suso_kgkg > 0 for c in cases) and any(c.clw_kgkg > 0 for c in cases)
+    for c in cases:  # every case has a clear case with the same view and skin temperature
+        assert (
+            any(
+                x.so2_du == 0 and x.suso_kgkg == 0 and x.clw_kgkg == 0 and x.t_skin == c.t_skin
+                for x in cases
+            )
+            or c.t_skin is None
+        )

@@ -435,7 +435,15 @@ def cmd_composites(args) -> int:
             "south_of_vent": (63.83, 63.40, -22.80, -21.90),
         }
         stats = {k: composites.summary(nc, sat, b) for k, b in boxes.items()}
-        print(json.dumps({"time": t.isoformat(), "uploaded": keys, "stats": stats}, indent=1))
+        result = {"time": t.isoformat(), "uploaded": keys, "stats": stats}
+        if ref_nc is not None and vent is not None:
+            try:
+                result["plume_signature"] = composites.plume_signature(
+                    nc, ref_nc, sat, (63.87, 63.20, -23.30, -21.80), vent
+                )
+            except ValueError as exc:
+                result["plume_signature"] = {"error": str(exc)}
+        print(json.dumps(result, indent=1))
     return rc
 
 
