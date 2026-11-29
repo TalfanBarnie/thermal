@@ -1,0 +1,98 @@
+name: rttov coefficients
+# One-off: unpack the RTTOV archive from the private bucket on a throwaway runner, run its
+# coefficient download script (answering yes to every question), and store only the
+# SEVIRI/MSG coefficient files back in the private bucket under licensed/rttov/coefs/.
+#
+# RTTOV is used under a personal NWP SAF licence that forbids redistribution (SPEC
+# section 20). This workflow is started by hand only, runs only in this repository,
+# works outside the checkout, never prints file contents, and has no artifact or cache
+# steps: nothing licensed leaves the runner except to the private bucket.
+on:
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: RTTOV archive in the private bucket
+        default: licensed/rttov/rttov141.tar.xz
+      keep:
+        description: keep downloaded files whose name contains any of these (case-insensitive)
+        default: "seviri msg"
+permissions:
+  contents: read
+jobs:
+  coefs:
+    if: github.repository == 'TalfanBarnie/thermal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      B2_PRIVATE_KEY_ID: ${{ secrets.B2_PRIVATE_KEY_ID }}
+      B2_PRIVATE_APPLICATION_KEY: ${{ secrets.B2_PRIVATE_APPLICATION_KEY }}
+      B2_PUBLIC_KEY_ID: ${{ secrets.B2_PUBLIC_KEY_ID }}
+      B2_PUBLIC_APPLICATION_KEY: ${{ secrets.B2_PUBLIC_APPLICATION_KEY }}
+      B2_PRIVATE_BUCKET: ${{ vars.B2_PRIVATE_BUCKET }}
+      B2_PUBLIC_BUCKET: ${{ vars.B2_PUBLIC_BUCKET }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_PUBLIC_URL: ${{ vars.B2_PUBLIC_URL }}
+      # the settings loader expects these; this workflow does not use the Data Store
+      EUMETSAT_CONSUMER_KEY: unused
+      EUMETSAT_CONSUMER_SECRET: unused
+      ARCHIVE: ${{ inputs.archive }}
+      KEEP: ${{ inputs.keep }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: fetch and unpack the RTTOV archive (outside the checkout)
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"; mkdir -p "$W/src"
+          thermal licensed get "$ARCHIVE" "$W/rttov.tar.xz"
+          tar -xJf "$W/rttov.tar.xz" -C "$W/src"
+          rm "$W/rttov.tar.xz"
+          find "$W/src" -type f | sort > "$W/before.txt"
+          echo "unpacked $(wc -l < "$W/before.txt") files"
+      - name: run the coefficient download script
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"
+          mapfile -t found < <(find "$W/src" -type f -iname '*coef*download*.sh' | sort)
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "no coefficient download script found; shell scripts in the archive:"
+            find "$W/src" -type f -name '*.sh' -printf '%P\n' | sed "s#^#  #"
+            exit 1
+          fi
+          SCRIPT="${found[0]}"
+          echo "running ${SCRIPT#"$W/src/"} (answering yes to every question)"
+          cd "$(dirname "$SCRIPT")"
+          rc=0
+          (yes || true) | timeout 100m bash "$(basename "$SCRIPT")" > "$W/download.log" 2>&1 || rc=$?
+          echo "download script exit code $rc; $(wc -l < "$W/download.log") lines of output"
+          if [ "$rc" -ne 0 ]; then echo "last lines:"; tail -n 20 "$W/download.log"; exit "$rc"; fi
+      - name: keep the SEVIRI/MSG files and store them in the private bucket
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"; cd "$W"
+          find "$W/src" -type f | sort > after.txt
+          comm -13 before.txt after.txt > downloaded.txt
+          # names and sizes of everything downloaded (names are public on the NWP SAF site)
+          while read -r f; do printf '%s\t%s\n' "$(stat -c %s "$f")" "${f#"$W/src/"}"; done < downloaded.txt > all_downloaded.tsv
+          total=$(awk -F'\t' '{s+=$1} END {printf "%.1f", s/1e6}' all_downloaded.tsv)
+          echo "downloaded $(wc -l < downloaded.txt) files, ${total} MB"
+          pattern=$(echo "$KEEP" | tr -s ' ' '|')
+          cut -f2 all_downloaded.tsv | grep -Ei "$(echo "$pattern")" > keep.txt || true
+          if [ ! -s keep.txt ]; then echo "no downloaded file matches: $KEEP"; exit 1; fi
+          (cd src && xargs -d "\n" sha256sum < ../keep.txt) > sha256.txt
+          kept=$(grep -Ff keep.txt all_downloaded.tsv | awk -F'\t' '{s+=$1} END {printf "%.1f", s/1e6}')
+          echo "keeping $(wc -l < keep.txt) files, ${kept} MB:"
+          sed 's#^#  #' keep.txt
+          tar -C src -cJf seviri_coefs.tar.xz -T keep.txt
+          base="licensed/rttov/coefs/$(basename "$ARCHIVE" .tar.xz)_seviri"
+          thermal licensed put seviri_coefs.tar.xz "${base}_coefs.tar.xz"
+          thermal licensed put sha256.txt "${base}_sha256.txt"
+          thermal licensed put all_downloaded.tsv "${base}_all_downloaded.tsv"
+          echo "stored $(du -h seviri_coefs.tar.xz | cut -f1) archive at ${base}_coefs.tar.xz"
+      - name: clean up
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/rttov"

@@ -439,6 +439,19 @@ def cmd_composites(args) -> int:
     return rc
 
 
+def cmd_licensed(args) -> int:
+    """Move licensed files (RTTOV) to or from licensed/ in the private bucket."""
+    from . import licensed
+
+    storage = Storage(config.load_settings())
+    if args.action == "get":
+        digest = licensed.get(storage, args.key, Path(args.path))
+    else:
+        digest = licensed.put(storage, Path(args.path), args.key)
+    print(f"{args.action} {args.key}: sha256 {digest}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="thermal")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -525,6 +538,12 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--mark-lat", type=float, default=63.88, help="ring drawn at this point")
     cp.add_argument("--mark-lon", type=float, default=-22.40)
     cp.set_defaults(func=cmd_composites)
+
+    li = sub.add_parser("licensed", help="move licensed files (RTTOV) in the private bucket")
+    li.add_argument("action", choices=["get", "put"])
+    li.add_argument("key", help="object key, must start with licensed/")
+    li.add_argument("path", help="local file")
+    li.set_defaults(func=cmd_licensed)
 
     b = sub.add_parser("backfill", help="fetch many timestamps resumably")
     b.add_argument("--sat", default="msg-0deg")
