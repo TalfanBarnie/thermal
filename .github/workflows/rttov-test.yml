@@ -1,0 +1,104 @@
+name: rttov build and test
+# Build RTTOV (with its Python wrapper) on a throwaway runner from the copies in the
+# private bucket, then run a clear-sky SEVIRI test with and without an SO2 layer
+# (thermal/so2_rt.py) and print the simulated brightness temperatures.
+#
+# RTTOV is used under a personal NWP SAF licence that forbids redistribution (SPEC
+# section 20): started by hand only, runs only in this repository, works outside the
+# checkout, never prints file contents (the build log is kept in a file and only lines
+# mentioning errors are shown on failure), and has no artifact or cache steps.
+on:
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: RTTOV archive in the private bucket
+        default: licensed/rttov/rttov141.tar.xz
+      coefs:
+        description: SEVIRI coefficient archive in the private bucket
+        default: licensed/rttov/coefs/rttov141_seviri_coefs.tar.xz
+      coefs_sha256:
+        description: expected sha256 of the coefficient archive
+        default: c1e42ccba9d6de7e3ac21b4b3668a30f78d9599e7685d5fd4b940921c18b0709
+permissions:
+  contents: read
+jobs:
+  build-test:
+    if: github.repository == 'TalfanBarnie/thermal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      B2_PRIVATE_KEY_ID: ${{ secrets.B2_PRIVATE_KEY_ID }}
+      B2_PRIVATE_APPLICATION_KEY: ${{ secrets.B2_PRIVATE_APPLICATION_KEY }}
+      B2_PUBLIC_KEY_ID: ${{ secrets.B2_PUBLIC_KEY_ID }}
+      B2_PUBLIC_APPLICATION_KEY: ${{ secrets.B2_PUBLIC_APPLICATION_KEY }}
+      B2_PRIVATE_BUCKET: ${{ vars.B2_PRIVATE_BUCKET }}
+      B2_PUBLIC_BUCKET: ${{ vars.B2_PUBLIC_BUCKET }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_PUBLIC_URL: ${{ vars.B2_PUBLIC_URL }}
+      EUMETSAT_CONSUMER_KEY: unused
+      EUMETSAT_CONSUMER_SECRET: unused
+      ARCHIVE: ${{ inputs.archive }}
+      COEFS: ${{ inputs.coefs }}
+      COEFS_SHA256: ${{ inputs.coefs_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # the wrapper guide's tested version; numpy<2 f2py backend
+      - name: tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gfortran > /dev/null
+          gfortran --version | head -1
+          pip install -q "numpy<2" -e .
+      - name: fetch RTTOV and the SEVIRI coefficients (outside the checkout)
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"; mkdir -p "$W/rttov"
+          thermal licensed get "$ARCHIVE" "$W/rttov.tar.xz"
+          thermal licensed get "$COEFS" "$W/coefs.tar.xz"
+          echo "$COEFS_SHA256  $W/coefs.tar.xz" | sha256sum -c --quiet
+          tar -xJf "$W/rttov.tar.xz" -C "$W/rttov"
+          tar -xJf "$W/coefs.tar.xz" -C "$W/rttov"
+          rm "$W/rttov.tar.xz" "$W/coefs.tar.xz"
+          test -f "$W/rttov/rtcoef_rttov14/rttov13pred54L/rtcoef_msg_4_seviri_7gas.dat"
+          echo "unpacked; Meteosat-11 7gas coefficients present"
+      - name: build RTTOV with the Python wrapper
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"; cd "$W/rttov/src"
+          # rttov_compile.sh questions (RTTOV v14 quick start): compiler flags [default
+          # gfortran-openmp], install directory [default], build the Python wrapper (y),
+          # extra flags [none], confirm (y)
+          rc=0
+          printf '\n\ny\n\ny\n' | ../build/rttov_compile.sh > "$W/build.log" 2>&1 || rc=$?
+          echo "rttov_compile.sh exit code $rc; $(wc -l < "$W/build.log") lines of output"
+          so=$(find "$W/rttov/lib" -name 'rttov_wrapper_f2py*.so' 2>/dev/null | head -1)
+          if [ "$rc" -ne 0 ] || [ -z "$so" ]; then
+            echo "build failed or no Python wrapper library; error lines:"
+            grep -iE "error|cannot find|not found|no such" "$W/build.log" | grep -v "^\s*$" | head -40 || true
+            exit 1
+          fi
+          echo "built $(basename "$so")"
+      - name: clear-sky SEVIRI test with and without SO2
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/rttov"
+          export PYTHONPATH="$W/rttov/wrapper:$W/rttov/lib:${PYTHONPATH:-}"
+          python - <<'EOF'
+          import json, os
+          from thermal import so2_rt
+          coef = os.path.join(os.environ["RUNNER_TEMP"], "rttov", "rttov", "rtcoef_rttov14",
+                              "rttov13pred54L", "rtcoef_msg_4_seviri_7gas.dat")
+          atm = so2_rt.subarctic_winter()
+          out = so2_rt.simulate(atm, so2_rt.test_cases(), coef)
+          print(json.dumps(out, indent=1))
+          print("summary (K): case, BT10.8-BT8.7, change at 8.7 / 7.3 / 10.8 / 12.0 um")
+          for row in out["cases"]:
+              d = row.get("dbt", {})
+              print(f"{row['name']:>16} {row.get('btd_108_087', float('nan')):7.2f} "
+                    + " ".join(f"{d.get(k, float('nan')):7.2f}"
+                               for k in ("IR_087", "WV_073", "IR_108", "IR_120")))
+          EOF
+      - name: clean up
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/rttov"
